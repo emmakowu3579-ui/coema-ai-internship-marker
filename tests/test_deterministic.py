@@ -101,3 +101,82 @@ def test_flawed_docx_catches_out_of_order_figures_and_missing_forms(isolated_env
     assert det.figure_sequence_ok is False
     assert det.has_references_section is False
     assert det.ai_suspicion_level in ("Moderate", "High")
+
+
+def test_aws_certified_online_course_detected(isolated_env: Path) -> None:
+    """Official AWS re/Start + AWS Certified Cloud Practitioner credentials must be detected."""
+    from dataclasses import replace
+
+    import fitz
+
+    from app.extractor import PageData
+
+    pdf_path = isolated_env / "aws_cert_report.pdf"
+    doc = fitz.open()
+    doc.new_page().insert_text(
+        (72, 72),
+        "VACATION TRAINING REPORT: AWS CLOUD PRACTITIONER PROGRAM\n"
+        "Student Name: Kwesi Boateng\nIndex Number: 7259999\n"
+        "Cohort: AWS re/Start Practitioner\nAcademic Year: 2025/2026\n",
+    )
+    doc.new_page().insert_text(
+        (72, 72),
+        "1. Introduction & Objectives\n"
+        "I completed the 13-week AWS re/Start cloud computing training covering EC2, IAM, S3, and VPC labs.\n",
+    )
+    doc.save(str(pdf_path))
+    doc.close()
+
+    extracted = extract_document(pdf_path, run_ocr=False)
+    # Simulate OCR text extracted from an embedded AWS Certified Cloud Practitioner badge/certificate page
+    cert_ocr = (
+        "aws @certified\n"
+        "Kwesi Boateng\n"
+        "AWS Certified Cloud Practitioner\n"
+        "VALIDATION NUMBER: a1b2c3d4e5f6\n"
+        "VALIDATE AT: https://aws.amazon.com/Verification\n"
+        "Issue Date: August 12, 2026\n"
+        "Expiration Date: August 12, 2029\n"
+    )
+    extracted = replace(
+        extracted,
+        page_count=3,
+        pages=extracted.pages + [PageData(page_number=3, text="Certification", ocr_text=cert_ocr)],
+        full_text=extracted.full_text + "\n\n--- PAGE 3 ---\nCertification\n" + cert_ocr,
+        raw_char_count=len(extracted.full_text) + len(cert_ocr),
+        ocr_performed=True,
+    )
+
+    det = analyze_deterministic(extracted)
+    assert det.internship_mode == "online_course"
+    assert det.is_online_course is True
+    assert det.has_completion_certificate is True
+    assert det.attachment_gate_passed is True
+    assert det.suggested_mechanical_score == 4.5
+
+
+def test_in_person_passing_mention_of_certified_engineer_no_false_cert(isolated_env: Path) -> None:
+    """Mentioning a certified supervisor in prose must NOT falsely trigger has_completion_certificate."""
+    import fitz
+
+    pdf_path = isolated_env / "in_person_aws_mention.pdf"
+    doc = fitz.open()
+    doc.new_page().insert_text(
+        (72, 72),
+        "VACATION INDUSTRIAL TRAINING REPORT AT KORLE BU TEACHING HOSPITAL\n"
+        "Student Name: Ama Mensah\nIndex Number: 7260001\nAcademic Year: 2025/2026\n",
+    )
+    doc.new_page().insert_text(
+        (72, 72),
+        "During week 2, I shadowed an AWS Certified and Cisco Certified hospital network engineer.\n",
+    )
+    doc.new_page().insert_text(
+        (72, 72),
+        "Our Ref: CoE-VACT/2026\nVacation Training Log Sheet\nSupervisor Appraisal Form\n",
+    )
+    doc.save(str(pdf_path))
+    doc.close()
+
+    det = analyze_deterministic(extract_document(pdf_path, run_ocr=False))
+    assert det.internship_mode == "in_person"
+    assert det.has_completion_certificate is False

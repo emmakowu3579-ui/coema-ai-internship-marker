@@ -385,7 +385,9 @@ def _detect_online_course(
         r"\bgreat\s+learning\b",
         r"\bsimplilearn\b",
         r"\bgoogle\s+(?:career|it|data|project)\s+certificate\b",
-        r"\baws\s+(?:skill\s+builder|academy)\b",
+        r"\bgoogle\s+cloud\s+(?:skills?\s+boost|certified|certification)\b",
+        r"\baws\s+(?:skill\s+builder|academy|re/start|restart|cloud\s+practitioner|training\s+and\s+certification|certified)\b",
+        r"\bmicrosoft\s+learn\b",
         r"\bibm\s+skillsbuild\b",
         r"\bmathworks\s+(?:training|academy)\b",
         r"\bmatlab\s+(?:onramp|academy)\b",
@@ -401,10 +403,16 @@ def _detect_online_course(
         r"\bremote\s+online\s+course\b",
     ]
     cert_patterns = [
-        r"certificate\s+of\s+completion",
-        r"certificate\s+of\s+achievement",
-        r"certificate\s+(?:no\.?|number|id|url)\s*:",
-        r"successfully\s+completed\s+(?:the\s+)?(?:online\s+)?course",
+        r"certificate\s+of\s+(?:course\s+|training\s+)?completion",
+        r"certificate\s+of\s+(?:achievement|proficiency|excellence)",
+        r"(?:certificate|credential|validation)\s+(?:no\.?|number|id|url|code)\s*:",
+        r"(?:validate|verify)\s+at\s*:\s*https?://",
+        r"aws\.amazon\.com/verification",
+        r"credly\.com/badges",
+        r"\b(?:aws|microsoft|google\s+cloud|cisco|oracle|comptia)\s+@?certified\b.{0,220}?(?:validation\s+number|validate\s+at|issue\s+date|expiration\s+date|credential\s+id|badge)",
+        r"this\s+is\s+to\s+certify\s+that\b",
+        r"awarded\s+this\s+certificate\b",
+        r"successfully\s+completed\s+(?:the\s+)?(?:online\s+)?(?:course|program(?:me)?|training|specialization|track)\b",
     ]
     # Physical on-site host indicators on the cover page
     physical_host_patterns = [
@@ -424,8 +432,16 @@ def _detect_online_course(
         r"\bclinical\s+engineering\s+attachment\b",
     ]
 
-    opening_platforms = [p.replace(r"\b", "") for p in platform_patterns if re.search(p, opening_text)]
-    ocr_platforms = [p.replace(r"\b", "") for p in platform_patterns if re.search(p, ocr_text)]
+    opening_platforms = [
+        re.sub(r"\s+", " ", m.group(0)).strip()
+        for p in platform_patterns
+        if (m := re.search(p, opening_text))
+    ]
+    ocr_platforms = [
+        re.sub(r"\s+", " ", m.group(0)).strip()
+        for p in platform_patterns
+        if (m := re.search(p, ocr_text))
+    ]
     all_platforms = sorted(set(opening_platforms + ocr_platforms))
 
     opening_course_hits = sum(1 for p in course_context_patterns if re.search(p, opening_text))
@@ -436,7 +452,7 @@ def _detect_online_course(
     if all_platforms:
         evidence.append(f"Online platform in intro/certificate: {', '.join(all_platforms[:3])}")
     if has_cert:
-        evidence.append("Course Certificate of Completion detected")
+        evidence.append("Course / Industry Certificate detected")
     if opening_course_hits:
         evidence.append("Online/self-paced course framing in opening pages")
 

@@ -252,10 +252,10 @@ def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extra
             justified_total += p_just
             unjustified_total += p_unjust
 
-            # Detect scanned/photographed form pages (even if the student added an "Appendix" caption/header!)
+            # Detect scanned/photographed form & certificate pages (even with an "Appendix"/"Certification" heading)
             stripped_len = len(text.strip())
             is_scanned = (stripped_len < 120 and img_count > 0) or (
-                stripped_len < 380 and max_img_coverage >= 0.35
+                stripped_len < 380 and max_img_coverage >= 0.25
             )
             ocr_text = ""
             if is_scanned:
@@ -426,7 +426,13 @@ def _extract_docx(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extr
                                 "stamp",
                                 "signature",
                                 "certificate",
+                                "certified",
                                 "completion",
+                                "validation number",
+                                "validate at",
+                                "credential",
+                                "aws",
+                                "credly",
                                 "udemy",
                                 "coursera",
                             )
