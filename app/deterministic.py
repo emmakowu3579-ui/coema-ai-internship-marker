@@ -167,6 +167,7 @@ class DeterministicReport:
     sentence_length_std: float = 0.0
     ai_suspicion_level: str = "Low"  # Low, Moderate, High
     ai_generated_flagged: bool = False
+    ai_likelihood_pct: int = 0
     ai_forensic_evidence: list[str] = field(default_factory=list)
     docx_edit_minutes: int | None = None
     docx_revision_count: int | None = None
@@ -233,6 +234,7 @@ class DeterministicReport:
             "sentence_length_std": round(self.sentence_length_std, 2),
             "ai_suspicion_level": self.ai_suspicion_level,
             "ai_generated_flagged": self.ai_generated_flagged,
+            "ai_likelihood_pct": self.ai_likelihood_pct,
             "ai_forensic_evidence": self.ai_forensic_evidence,
             "docx_edit_minutes": self.docx_edit_minutes,
             "docx_revision_count": self.docx_revision_count,
@@ -838,6 +840,75 @@ def _detect_ai_document_forensics(
     return flagged, level, evidence
 
 
+def compute_ai_likelihood_pct(
+    *,
+    doc: ExtractedDocument | None = None,
+    ai_forensic_evidence: list[str] | None = None,
+    cliche_count: int = 0,
+    sentence_length_std: float = 0.0,
+    word_count: int = 0,
+    ai_flagged: bool = False,
+    llm_ai_generated: bool = False,
+    llm_swap_padding: bool = False,
+    llm_assessment: str = "",
+) -> int:
+    """Compute a calibrated 0-100% composite AI-generation indicator from forensic + stylistic signals."""
+    pct = 0.0
+    ev_lower = " | ".join(ai_forensic_evidence or []).lower()
+
+    if "running header" in ev_lower:
+        pct += 42.0
+    if "scripted/non-word" in ev_lower:
+        pct += 18.0
+    if "unconverted markdown" in ev_lower:
+        pct += 22.0
+    if "zero-width spaces" in ev_lower:
+        pct += 14.0
+    elif doc is not None and doc.full_text.count("\u200b") >= 1:
+        pct += 6.0
+
+    # Smooth em-dash density contribution
+    if doc is not None:
+        em_dashes = doc.full_text.count("—")
+        em_per_1k = (em_dashes / max(1, word_count)) * 1000.0
+        if em_dashes >= 10 and em_per_1k >= 1.5:
+            pct += 14.0
+        elif em_dashes >= 4 and em_per_1k >= 0.7:
+            pct += 7.0
+    elif "em-dash" in ev_lower:
+        pct += 14.0
+
+    # DOCX edit-time & revision signals
+    if "editing time is only" in ev_lower:
+        pct += 18.0
+    if "only 1 revision" in ev_lower or "only 0 revision" in ev_lower:
+        pct += 8.0
+
+    # AI cliché / Swap-Test phrase density (up to +18%)
+    pct += min(18.0, cliche_count * 4.5)
+
+    # Low sentence-length burstiness (unnaturally uniform pacing)
+    if 0.0 < sentence_length_std < 5.5:
+        pct += 10.0
+    elif 0.0 < sentence_length_std < 6.5:
+        pct += 5.0
+
+    # Reconcile with LLM qualitative assessment when available
+    if llm_ai_generated:
+        pct = max(pct + 15.0, 74.0)
+    elif llm_swap_padding:
+        pct += 14.0
+    elif llm_assessment.lower().startswith("moderate"):
+        pct = max(pct, 38.0)
+    elif llm_assessment.lower().startswith("high"):
+        pct = max(pct, 68.0)
+
+    if ai_flagged:
+        pct = max(pct, 65.0)
+
+    return int(round(max(0.0, min(99.0, pct))))
+
+
 def _compute_site_specificity(doc: ExtractedDocument) -> tuple[int, list[str]]:
     """Measure concrete site/equipment/measurement grounding that pure AI fabrications usually lack."""
     txt = doc.full_text
@@ -1278,6 +1349,14 @@ def analyze_deterministic(doc: ExtractedDocument) -> DeterministicReport:
     rank = {"Low": 0, "Moderate": 1, "High": 2}
     report.ai_suspicion_level = (
         forensic_level if rank[forensic_level] >= rank[expr["ai_suspicion_level"]] else expr["ai_suspicion_level"]
+    )
+    report.ai_likelihood_pct = compute_ai_likelihood_pct(
+        doc=doc,
+        ai_forensic_evidence=forensic_ev,
+        cliche_count=len(report.ai_cliche_hits),
+        sentence_length_std=report.sentence_length_std,
+        word_count=report.word_count,
+        ai_flagged=ai_flagged,
     )
 
     verdict, rationale = compute_authenticity_verdict(

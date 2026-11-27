@@ -74,6 +74,23 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                full_name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT DEFAULT 'examiner',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             """
         )
         # Safe migrations for existing databases
@@ -114,6 +131,64 @@ def save_runtime_settings(data: dict[str, str]) -> None:
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (k, v.strip()),
             )
+
+
+# ==================== USER ACCOUNTS & SESSIONS ====================
+
+
+def count_users() -> int:
+    with _conn() as conn:
+        row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+    return int(row["cnt"]) if row else 0
+
+
+def get_user_by_email(email: str) -> dict[str, Any] | None:
+    with _conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE email = ?", (email.strip().lower(),)).fetchone()
+    return dict(row) if row else None
+
+
+def create_user(full_name: str, email: str, password_hash: str) -> dict[str, Any]:
+    now = _now_iso()
+    norm_email = email.strip().lower()
+    with _conn() as conn:
+        existing_cnt = int(conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"])
+        role = "admin" if existing_cnt == 0 else "examiner"
+        cur = conn.execute(
+            "INSERT INTO users (full_name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
+            (full_name.strip(), norm_email, password_hash, role, now),
+        )
+        uid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    return dict(row)
+
+
+def create_session(user_id: int, token_hash: str, expires_at: str) -> None:
+    now = _now_iso()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+            (token_hash, user_id, expires_at, now),
+        )
+
+
+def get_session_user(token_hash: str) -> dict[str, Any] | None:
+    with _conn() as conn:
+        row = conn.execute(
+            """
+            SELECT u.id, u.full_name, u.email, u.role, s.expires_at
+            FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ?
+            """,
+            (token_hash,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def delete_session(token_hash: str) -> None:
+    with _conn() as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
 
 
 def get_report_by_hash(file_hash: str) -> dict[str, Any] | None:

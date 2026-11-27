@@ -125,8 +125,72 @@
   <!-- Toast Notification -->
   <div id="toast" class="fixed bottom-6 right-6 z-[70] hidden px-5 py-3 rounded-2xl bg-ink/90 backdrop-blur-md text-white text-sm font-medium shadow-xl border border-white/15 transition-all"></div>
 
+  <!-- ==================== VIEW 0: FROSTED-GLASS SIGN-IN / SIGN-UP GATE ==================== -->
+  <div id="authView" class="hidden min-h-screen flex items-center justify-center p-5">
+    <div class="glass-pane rounded-3xl max-w-md w-full p-7 sm:p-8 shadow-2xl space-y-6">
+      <div class="flex items-center gap-3.5">
+        <div class="w-11 h-11 rounded-2xl bg-tealbrand-600 text-white flex items-center justify-center font-display font-bold text-base tracking-wide shadow-sm">
+          CM
+        </div>
+        <div>
+          <h1 class="font-display font-bold text-xl text-ink leading-tight">COEMA-AI</h1>
+          <p class="text-xs text-muted">KNUST BMED Examiner Marking Studio</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 p-1 rounded-2xl glass-inset gap-1">
+        <button id="authTabLogin" type="button" onclick="setAuthTab('login')"
+          class="py-2 rounded-xl text-xs font-semibold bg-ink text-white transition">
+          Sign In
+        </button>
+        <button id="authTabSignup" type="button" onclick="setAuthTab('signup')"
+          class="py-2 rounded-xl text-xs font-medium text-muted hover:text-ink transition">
+          Create Account
+        </button>
+      </div>
+
+      <p id="authSubtitle" class="text-xs text-muted leading-relaxed">
+        Sign in with your lecturer credentials to access marked reports and export sheets.
+      </p>
+
+      <form id="authForm" onsubmit="submitAuthForm(event)" class="space-y-3.5">
+        <div id="authNameWrap" class="hidden">
+          <label class="text-xs font-semibold text-ink">Full Name</label>
+          <input id="authFullName" type="text" autocomplete="name" placeholder="e.g. Dr. Kwame Boateng"
+            class="w-full mt-1 px-3.5 py-2.5 text-sm rounded-xl glass-inset focus:bg-white focus:outline-none focus:ring-2 focus:ring-tealbrand-600/30" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-ink">Email Address</label>
+          <input id="authEmail" type="email" required autocomplete="email" placeholder="examiner@knust.edu.gh"
+            class="w-full mt-1 px-3.5 py-2.5 text-sm rounded-xl glass-inset focus:bg-white focus:outline-none focus:ring-2 focus:ring-tealbrand-600/30" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-ink">Password</label>
+          <input id="authPassword" type="password" required autocomplete="current-password" placeholder="Minimum 8 characters"
+            class="w-full mt-1 px-3.5 py-2.5 text-sm rounded-xl glass-inset focus:bg-white focus:outline-none focus:ring-2 focus:ring-tealbrand-600/30" />
+        </div>
+        <div id="authConfirmWrap" class="hidden">
+          <label class="text-xs font-semibold text-ink">Confirm Password</label>
+          <input id="authConfirmPassword" type="password" autocomplete="new-password" placeholder="Re-enter password"
+            class="w-full mt-1 px-3.5 py-2.5 text-sm rounded-xl glass-inset focus:bg-white focus:outline-none focus:ring-2 focus:ring-tealbrand-600/30" />
+        </div>
+
+        <div id="authErrorBox" class="hidden px-3.5 py-2.5 rounded-xl bg-rose-50/95 border border-rose-200 text-rose-700 text-xs font-medium"></div>
+
+        <button id="authSubmitBtn" type="submit"
+          class="w-full py-2.5 rounded-xl bg-tealbrand-600 hover:bg-tealbrand-700 text-white text-sm font-semibold transition shadow-sm">
+          Sign In
+        </button>
+      </form>
+
+      <div class="pt-2 border-t border-slate-200/70 text-[11px] text-muted leading-relaxed">
+        Accounts are stored locally in SQLite with PBKDF2-SHA256 password hashing and HttpOnly session cookies.
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== VIEW 1: MINIMALIST GLASS DASHBOARD ==================== -->
-  <div id="dashboardView" class="flex-1 flex flex-col">
+  <div id="dashboardView" class="hidden flex-1 flex flex-col">
     <!-- Top Glass Navigation -->
     <header class="glass-bar sticky top-0 z-30">
       <div class="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
@@ -155,6 +219,13 @@
           <a href="/api/export/csv" class="px-3 py-1.5 rounded-xl glass-inset hover:bg-white/80 text-xs font-medium text-muted hover:text-ink transition">
             CSV
           </a>
+          <div id="userMenuBar" class="hidden items-center gap-2 pl-2 ml-1 border-l border-slate-300/60">
+            <span id="userNameBadge" class="hidden md:inline text-xs font-semibold text-ink max-w-[140px] truncate"></span>
+            <button onclick="logoutUser()" title="Sign out of COEMA-AI"
+              class="px-3 py-1.5 rounded-xl glass-inset hover:bg-rose-50 hover:text-rose-700 text-xs font-medium text-muted transition">
+              Sign Out
+            </button>
+          </div>
         </div>
       </div>
     </header>
@@ -345,6 +416,7 @@
                 <th class="py-3.5 px-3">Host / Programme</th>
                 <th class="py-3.5 px-3">Mark &amp; Grade</th>
                 <th class="py-3.5 px-3">Attachments</th>
+                <th class="py-3.5 px-3">AI Scale</th>
                 <th class="py-3.5 px-3">Similarity</th>
                 <th class="py-3.5 px-3">Status</th>
                 <th class="py-3.5 px-6 text-right"></th>
@@ -352,7 +424,7 @@
             </thead>
             <tbody id="reportsBody" class="divide-y divide-white/60 text-sm">
               <tr>
-                <td colspan="7" class="py-16 text-center text-muted text-sm">
+                <td colspan="8" class="py-16 text-center text-muted text-sm">
                   No reports yet. Upload your student reports above to begin.
                 </td>
               </tr>
@@ -515,11 +587,26 @@
         <!-- BMED Hard Safeguard Ceilings Alert (shown only when triggered) -->
         <div id="safeguardBanner" class="hidden glass-card rounded-2xl p-4 border-rose-300/80 bg-rose-50/85 space-y-1.5"></div>
 
-        <!-- 3-Tier Authenticity Verdict & Provenance Card -->
-        <div id="authenticityCard" class="hidden glass-card rounded-2xl p-4 sm:p-5 space-y-2">
+        <!-- 3-Tier Authenticity Verdict & AI-Generation Scale Meter -->
+        <div id="authenticityCard" class="hidden glass-card rounded-2xl p-4 sm:p-5 space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-xs font-bold uppercase tracking-wider text-muted">Placement &amp; Authorship Verdict</span>
             <span id="authenticityBadge" class="px-2.5 py-1 rounded-full text-xs font-bold">Authentic</span>
+          </div>
+          <!-- 0-100% AI-Generation Scale Meter -->
+          <div class="p-3 rounded-xl bg-white/70 border border-white/90 space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold text-ink">AI-Generation Indicator Scale</span>
+              <span id="studioAiPctLabel" class="font-mono font-bold tabular text-tealbrand-700">0% (Low)</span>
+            </div>
+            <div class="w-full h-2.5 rounded-full bg-slate-200/80 overflow-hidden">
+              <div id="studioAiPctBar" class="h-full rounded-full transition-all duration-300 bg-tealbrand-600" style="width: 0%"></div>
+            </div>
+            <div class="flex items-center justify-between text-[10px] text-muted">
+              <span>0% Authentic</span>
+              <span>30% Moderate</span>
+              <span>60%+ High AI Signal</span>
+            </div>
           </div>
           <p id="authenticityRationale" class="text-xs text-slate-700 leading-relaxed"></p>
           <div id="provenanceChips" class="flex flex-wrap gap-1.5 pt-0.5"></div>
@@ -710,14 +797,136 @@
     let currentSimDetails = null;
     let currentTextPages = [];
     let pollTimer = null;
+    let currentUser = null;
+    let authMode = 'login';
+    let appBootstrapped = false;
+
+    function aiScaleMeta(pct) {
+      const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      if (p >= 60) return { pct: p, label: 'High', textCls: 'text-rose-700', barCls: 'bg-rose-500' };
+      if (p >= 30) return { pct: p, label: 'Moderate', textCls: 'text-amber-700', barCls: 'bg-amber-500' };
+      return { pct: p, label: 'Low', textCls: 'text-tealbrand-700', barCls: 'bg-tealbrand-600' };
+    }
+
+    function setAuthTab(mode) {
+      authMode = mode;
+      const isSignup = mode === 'signup';
+      document.getElementById('authTabLogin').className = isSignup
+        ? 'py-2 rounded-xl text-xs font-medium text-muted hover:text-ink transition'
+        : 'py-2 rounded-xl text-xs font-semibold bg-ink text-white transition';
+      document.getElementById('authTabSignup').className = isSignup
+        ? 'py-2 rounded-xl text-xs font-semibold bg-ink text-white transition'
+        : 'py-2 rounded-xl text-xs font-medium text-muted hover:text-ink transition';
+      document.getElementById('authNameWrap').classList.toggle('hidden', !isSignup);
+      document.getElementById('authConfirmWrap').classList.toggle('hidden', !isSignup);
+      document.getElementById('authFullName').required = isSignup;
+      document.getElementById('authConfirmPassword').required = isSignup;
+      document.getElementById('authPassword').autocomplete = isSignup ? 'new-password' : 'current-password';
+      document.getElementById('authSubmitBtn').textContent = isSignup ? 'Create Account & Sign In' : 'Sign In';
+      document.getElementById('authSubtitle').textContent = isSignup
+        ? 'Create an examiner account to protect student reports, grades, and API keys.'
+        : 'Sign in with your lecturer credentials to access marked reports and export sheets.';
+      document.getElementById('authErrorBox').classList.add('hidden');
+    }
+
+    function showAuthScreen(defaultToSignup) {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      document.getElementById('studioView').classList.add('hidden');
+      document.getElementById('dashboardView').classList.add('hidden');
+      document.getElementById('authView').classList.remove('hidden');
+      setAuthTab(defaultToSignup ? 'signup' : 'login');
+    }
+
+    async function enterApp(user, authEnabled) {
+      currentUser = user;
+      document.getElementById('authView').classList.add('hidden');
+      document.getElementById('dashboardView').classList.remove('hidden');
+      const menuBar = document.getElementById('userMenuBar');
+      if (authEnabled && user) {
+        menuBar.classList.remove('hidden');
+        menuBar.classList.add('flex');
+        document.getElementById('userNameBadge').textContent = user.full_name || user.email;
+      } else {
+        menuBar.classList.add('hidden');
+        menuBar.classList.remove('flex');
+      }
+      if (!appBootstrapped) {
+        const rubRes = await fetch('/api/rubric');
+        if (rubRes.status === 401) { showAuthScreen(false); return; }
+        const rubJson = await rubRes.json();
+        rubricDef = rubJson.rubric || {};
+        checklistItems = rubJson.checklist_items || [];
+        setupUploads();
+        appBootstrapped = true;
+      }
+      await refreshAll();
+    }
+
+    async function submitAuthForm(ev) {
+      ev.preventDefault();
+      const errBox = document.getElementById('authErrorBox');
+      const btn = document.getElementById('authSubmitBtn');
+      errBox.classList.add('hidden');
+
+      const email = document.getElementById('authEmail').value.trim();
+      const password = document.getElementById('authPassword').value;
+      const fullName = document.getElementById('authFullName').value.trim();
+      const confirmPw = document.getElementById('authConfirmPassword').value;
+
+      if (authMode === 'signup' && password !== confirmPw) {
+        errBox.textContent = 'Passwords do not match.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      btn.disabled = true;
+      try {
+        const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login';
+        const body = authMode === 'signup'
+          ? { full_name: fullName, email, password }
+          : { email, password };
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errBox.textContent = data.detail || 'Authentication failed.';
+          errBox.classList.remove('hidden');
+          return;
+        }
+        document.getElementById('authPassword').value = '';
+        document.getElementById('authConfirmPassword').value = '';
+        await enterApp(data.user, true);
+        showToast(authMode === 'signup' ? `Welcome, ${data.user.full_name}!` : `Signed in as ${data.user.full_name}`);
+      } catch {
+        errBox.textContent = 'Network error contacting local server.';
+        errBox.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function logoutUser() {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST' });
+      } catch {}
+      currentUser = null;
+      allReports = [];
+      filteredReports = [];
+      showAuthScreen(false);
+      showToast('Signed out.');
+    }
 
     async function init() {
-      const rubRes = await fetch('/api/rubric');
-      const rubJson = await rubRes.json();
-      rubricDef = rubJson.rubric || {};
-      checklistItems = rubJson.checklist_items || [];
-      setupUploads();
-      await refreshAll();
+      const res = await fetch('/api/auth/status');
+      const st = await res.json();
+      if (st.auth_enabled && !st.authenticated) {
+        showAuthScreen(!st.has_users);
+        return;
+      }
+      await enterApp(st.user, st.auth_enabled);
     }
 
     function showToast(msg) {
@@ -738,6 +947,10 @@
 
     async function refreshAll() {
       const [statsRes, repRes] = await Promise.all([fetch('/api/stats'), fetch('/api/reports')]);
+      if (statsRes.status === 401 || repRes.status === 401) {
+        showAuthScreen(false);
+        return;
+      }
       const stats = await statsRes.json();
       const repData = await repRes.json();
       allReports = repData.reports || [];
@@ -868,7 +1081,7 @@
 
       const tbody = document.getElementById('reportsBody');
       if (!filteredReports.length) {
-        tbody.innerHTML = `<tr><td colspan="7" class="py-16 text-center text-muted text-sm">No matching reports found.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" class="py-16 text-center text-muted text-sm">No matching reports found.</td></tr>`;
         return;
       }
 
@@ -909,6 +1122,10 @@
         const refMeta = (r.reference_number && r.reference_number !== 'Unknown') ? `Ref ${r.reference_number} • ` : '';
         const hostLabel = (r.company_name && r.company_name !== 'Unknown') ? r.company_name : (mode === 'online_course' ? 'Online Course' : '—');
         const progLabel = (r.programme && r.programme !== 'Unknown') ? r.programme : '';
+        const rawAiPct = typeof det.ai_likelihood_pct === 'number'
+          ? det.ai_likelihood_pct
+          : (isAiFlagged ? 75 : (det.ai_suspicion_level === 'Moderate' ? 38 : 8));
+        const aiMeta = aiScaleMeta(rawAiPct);
 
         return `
           <tr class="hover:bg-white/55 transition cursor-pointer group" onclick="openStudio(${r.id})">
@@ -927,6 +1144,16 @@
               </div>
             </td>
             <td class="py-4 px-3 text-sm">${attDot}</td>
+            <td class="py-4 px-3">
+              <div class="w-20" title="Composite AI-generation indicator: ${aiMeta.pct}% (${aiMeta.label})">
+                <div class="flex items-center justify-between text-xs font-semibold tabular ${aiMeta.textCls}">
+                  <span>${aiMeta.pct}%</span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-slate-200/80 overflow-hidden mt-1">
+                  <div class="h-full rounded-full ${aiMeta.barCls}" style="width:${aiMeta.pct}%"></div>
+                </div>
+              </div>
+            </td>
             <td class="py-4 px-3 text-sm">${plagText}</td>
             <td class="py-4 px-3">${statusPill}</td>
             <td class="py-4 px-6 text-right">
@@ -1126,6 +1353,18 @@
       }
       document.getElementById('authenticityRationale').textContent =
         det.authenticity_rationale || 'Evaluated using document forensics, form verification, and site-specificity signals.';
+
+      // Update 0-100% AI-Generation Scale Meter in Studio
+      const studioAiPct = typeof det.ai_likelihood_pct === 'number'
+        ? det.ai_likelihood_pct
+        : (isAiFlagged ? 75 : (det.ai_suspicion_level === 'Moderate' ? 38 : 8));
+      const studioAi = aiScaleMeta(studioAiPct);
+      const aiPctLbl = document.getElementById('studioAiPctLabel');
+      const aiPctBar = document.getElementById('studioAiPctBar');
+      aiPctLbl.textContent = `${studioAi.pct}% (${studioAi.label})`;
+      aiPctLbl.className = `font-mono font-bold tabular ${studioAi.textCls}`;
+      aiPctBar.style.width = `${studioAi.pct}%`;
+      aiPctBar.className = `h-full rounded-full transition-all duration-300 ${studioAi.barCls}`;
       const provChips = [];
       if (typeof det.site_specificity_score === 'number') {
         provChips.push(`<span class="px-2 py-0.5 rounded-lg text-[11px] bg-white/80 border border-line text-ink">Site Specificity: <b>${det.site_specificity_score}/10</b></span>`);

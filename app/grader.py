@@ -12,6 +12,7 @@ from app.compressor import compress_report
 from app.deterministic import (
     DeterministicReport,
     analyze_deterministic,
+    compute_ai_likelihood_pct,
     compute_authenticity_verdict,
     compute_batch_plagiarism,
     generate_fallback_viva_questions,
@@ -198,7 +199,18 @@ async def process_single_report(
                 else:
                     det.attachment_gate_passed = det.has_login_sheet and det.has_appraisal_form
 
-            # Reconcile 3-tier Authenticity Verdict with final LLM mode, AI flag & logbook contradiction audit
+            # Reconcile AI-generation likelihood (%) and 3-tier Authenticity Verdict with LLM signals
+            det.ai_likelihood_pct = compute_ai_likelihood_pct(
+                doc=doc,
+                ai_forensic_evidence=det.ai_forensic_evidence,
+                cliche_count=len(det.ai_cliche_hits),
+                sentence_length_std=det.sentence_length_std,
+                word_count=det.word_count,
+                ai_flagged=bool(det.ai_generated_flagged or safeguard_caps.get("ai_generated_document")),
+                llm_ai_generated=bool(safeguard_caps.get("ai_generated_document")),
+                llm_swap_padding=bool(safeguard_caps.get("swap_test_ai_padding")),
+                llm_assessment=ai_assess,
+            )
             det.authenticity_verdict, det.authenticity_rationale = compute_authenticity_verdict(
                 ai_flagged=bool(det.ai_generated_flagged or safeguard_caps.get("ai_generated_document")),
                 ai_suspicion_level=det.ai_suspicion_level,

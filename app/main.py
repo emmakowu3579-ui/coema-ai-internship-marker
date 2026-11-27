@@ -10,11 +10,12 @@ from pathlib import Path
 from typing import Any
 
 import fitz
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app import auth as auth_lib
 from app import database as db
 from app.config import EXAMINER_CHECKLIST_ITEMS, RUBRIC, settings
 from app.exporter import export_csv_string, export_excel
@@ -50,6 +51,56 @@ def on_startup() -> None:
     settings.reports_path.mkdir(parents=True, exist_ok=True)
     settings.exports_path.mkdir(parents=True, exist_ok=True)
     logger.info("COEMA-AI initialized. Reports dir: %s", settings.reports_path)
+
+
+_PUBLIC_API_PATHS = frozenset(
+    {
+        "/api/health",
+        "/api/auth/status",
+        "/api/auth/signup",
+        "/api/auth/login",
+        "/api/auth/logout",
+    }
+)
+
+
+def _current_session_user(request: Request) -> dict[str, Any] | None:
+    raw_token = request.cookies.get(auth_lib.SESSION_COOKIE_NAME, "")
+    if not raw_token:
+        return None
+    token_hash = auth_lib.hash_session_token(raw_token)
+    sess = db.get_session_user(token_hash)
+    if not sess:
+        return None
+    if auth_lib.is_session_expired(sess["expires_at"]):
+        db.delete_session(token_hash)
+        return None
+    return auth_lib.public_user_dict(sess)
+
+
+@app.middleware("http")
+async def require_auth_middleware(request: Request, call_next: Any) -> Response:
+    path = request.url.path
+    if settings.auth_enabled and path.startswith("/api/") and path not in _PUBLIC_API_PATHS:
+        user = _current_session_user(request)
+        if user is None:
+            return JSONResponse(
+                {"detail": "Authentication required. Please sign in."},
+                status_code=401,
+            )
+        request.state.user = user
+    return await call_next(request)
+
+
+class SignupPayload(BaseModel):
+    full_name: str
+    email: str
+    password: str
+
+
+class LoginPayload(BaseModel):
+    email: str
+    password: str
 
 
 class ReviewPayload(BaseModel):
@@ -104,6 +155,68 @@ async def health() -> dict[str, Any]:
         "configured_providers": ai_router.available_providers(runtime_keys),
         "reports_dir": str(settings.reports_path),
     }
+
+
+def _set_session_cookie(resp: JSONResponse, raw_token: str) -> None:
+    resp.set_cookie(
+        key=auth_lib.SESSION_COOKIE_NAME,
+        value=raw_token,
+        httponly=True,
+        samesite="lax",
+        max_age=auth_lib.SESSION_TTL_DAYS * 86400,
+        path="/",
+    )
+
+
+@app.get("/api/auth/status")
+async def auth_status(request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    return {
+        "auth_enabled": settings.auth_enabled,
+        "has_users": db.count_users() > 0,
+        "authenticated": (not settings.auth_enabled) or (user is not None),
+        "user": user,
+    }
+
+
+@app.post("/api/auth/signup")
+async def auth_signup(payload: SignupPayload) -> JSONResponse:
+    err = auth_lib.validate_signup_input(payload.full_name, payload.email, payload.password)
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+    norm_email = auth_lib.normalize_email(payload.email)
+    if db.get_user_by_email(norm_email):
+        raise HTTPException(status_code=409, detail="An account with this email already exists. Please sign in.")
+    pw_hash = auth_lib.hash_password(payload.password)
+    user = db.create_user(payload.full_name, norm_email, pw_hash)
+    raw_token, token_hash, expires_at = auth_lib.generate_session_token()
+    db.create_session(user["id"], token_hash, expires_at)
+    resp = JSONResponse({"authenticated": True, "user": auth_lib.public_user_dict(user)})
+    _set_session_cookie(resp, raw_token)
+    return resp
+
+
+@app.post("/api/auth/login")
+async def auth_login(payload: LoginPayload) -> JSONResponse:
+    norm_email = auth_lib.normalize_email(payload.email)
+    user = db.get_user_by_email(norm_email)
+    if not user or not auth_lib.verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    raw_token, token_hash, expires_at = auth_lib.generate_session_token()
+    db.create_session(user["id"], token_hash, expires_at)
+    resp = JSONResponse({"authenticated": True, "user": auth_lib.public_user_dict(user)})
+    _set_session_cookie(resp, raw_token)
+    return resp
+
+
+@app.post("/api/auth/logout")
+async def auth_logout(request: Request) -> JSONResponse:
+    raw_token = request.cookies.get(auth_lib.SESSION_COOKIE_NAME, "")
+    if raw_token:
+        db.delete_session(auth_lib.hash_session_token(raw_token))
+    resp = JSONResponse({"authenticated": False, "user": None})
+    resp.delete_cookie(key=auth_lib.SESSION_COOKIE_NAME, path="/")
+    return resp
 
 
 @app.get("/api/rubric")

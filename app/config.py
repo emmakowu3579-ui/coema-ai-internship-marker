@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     rate_limit_delay_seconds: float = 4.0
     enable_ocr: bool = True
     pii_redaction_enabled: bool = True
+    auth_enabled: bool = True
 
     # Storage paths
     reports_dir: str = "./reports"

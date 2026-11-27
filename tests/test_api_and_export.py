@@ -37,9 +37,18 @@ def test_full_api_lifecycle_reader_track_clear_and_excel(isolated_env: Path) -> 
     pdf_path = make_good_bmed_pdf(isolated_env / "sample_student.pdf")
 
     with TestClient(app) as client:
-        # 1. Core health, UI, and rubric endpoints
+        # 1. Core public health & UI endpoints, then create & authenticate examiner account
         assert client.get("/").status_code == 200
         assert client.get("/api/health").status_code == 200
+        signup = client.post(
+            "/api/auth/signup",
+            json={
+                "full_name": "Dr. Test Examiner",
+                "email": "examiner@knust.edu.gh",
+                "password": "StrongPassword123!",
+            },
+        )
+        assert signup.status_code == 200 and signup.json()["authenticated"] is True
         rub = client.get("/api/rubric").json()
         assert len(rub["rubric"]) == 9
         assert len(rub["checklist_items"]) == 5
