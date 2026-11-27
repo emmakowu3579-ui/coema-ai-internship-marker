@@ -21,6 +21,7 @@ import httpx
 
 from app.config import RUBRIC, settings
 from app.deterministic import DeterministicReport
+from app.privacy import redact_pii_for_llm
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,10 @@ AUDIENCE, TONE & BALANCED GRADING CALIBRATION (CRITICAL):
        * `"hybrid"`: Student completed BOTH a physical company/hospital placement AND a separate accredited online course/academy.
        * `"online_course"`: The student's ENTIRE internship placement was an approved online course (e.g., Udemy, Coursera, edX, ALX, MathWorks) with NO physical host company/hospital.
      - ONLY `"online_course"` reports are exempt from physical Vacation Training Log Sheets and Supervisor Appraisal Forms. For `"online_course"` reports, NEVER penalize Section G (Mechanical Accuracy) or fail `logbook_appraisal_audit` for lacking log sheets/appraisal forms; instead evaluate Section G on completeness, internal consistency, and Course Certificate of Completion (if attached), and evaluate Activities/Results on modules, hands-on projects, and skills demonstrated.
+  6. PRIVACY REDACTION (CRITICAL — DO NOT PENALIZE MASKED IDENTIFIERS):
+     - Personal identifiers in the report text may appear masked as `[STUDENT_NAME]`, `[INDEX_NUMBER]`, `[REFERENCE_NUMBER]`, `[EMAIL_REDACTED]`, `[PHONE_REDACTED]`, or `[CLINICAL_ID_REDACTED]` to protect student & patient privacy before external API transmission.
+     - NEVER deduct marks in Section A (Title Page) because an identifier appears masked — rely on `title_checks` (verified locally on the original file before redaction).
+     - Note `attachment_gate.form_verification_status` (local stamp & signature check) as advisory information for the lecturer in `logbook_appraisal_audit`, never auto-failing solely when a B&W scan needs visual confirmation.
 
 4 ANTI-SUMMARY & INTEGRITY SAFEGUARDS (APPLY PROPORTIONATELY):
 1. TABLE-SUMMARY CEILING: Tables may support prose, but must not replace narrative entirely. ONLY if Activities is overwhelmingly bare table rows / 1-line diary dumps with almost no narrative prose -> set `activities_table_summary_cap: true` (<=13.5/30). ONLY if Results & Observations contains no genuine site observations/takeaways and merely repeats a bare list -> set `results_rehash_cap: true` (<=7.5/20).
@@ -203,17 +208,43 @@ class FreeTierAIRouter:
         compressed_text: str,
         det: DeterministicReport,
         plagiarism: dict[str, Any],
+        filename: str = "",
     ) -> str:
+        redact = settings.pii_redaction_enabled
+
+        def _mask(val: str) -> str:
+            if not redact:
+                return val
+            return redact_pii_for_llm(
+                val,
+                student_name=det.student_name,
+                index_number=det.index_number,
+                reference_number=det.reference_number,
+                filename=filename,
+            )
+
+        safe_compressed = _mask(compressed_text)
+        safe_forensic_ev = [_mask(ev) for ev in det.ai_forensic_evidence]
+        safe_attach_ev = [_mask(ev) for ev in det.attachment_evidence]
+
+        student_summary: dict[str, Any] = {
+            "programme": det.programme,
+            "company": det.company_name,
+            "academic_year": det.academic_year,
+            "training_period": det.training_period,
+        }
+        if redact:
+            student_summary["pii_redacted_for_privacy"] = True
+            student_summary["has_student_name"] = bool(det.title_checks.get("student_name"))
+            student_summary["has_index_number"] = bool(det.title_checks.get("index_number"))
+            student_summary["has_reference_number"] = bool(det.reference_number and det.reference_number != "Unknown")
+        else:
+            student_summary["name"] = det.student_name
+            student_summary["index_number"] = det.index_number
+            student_summary["reference_number"] = det.reference_number
+
         audit_summary = {
-            "student": {
-                "name": det.student_name,
-                "index_number": det.index_number,
-                "reference_number": det.reference_number,
-                "programme": det.programme,
-                "company": det.company_name,
-                "academic_year": det.academic_year,
-                "training_period": det.training_period,
-            },
+            "student": student_summary,
             "title_checks": det.title_checks,
             "anti_summary_audit": {
                 "table_to_text_ratio_pct": round(det.table_to_text_ratio * 100, 1),
@@ -237,8 +268,11 @@ class FreeTierAIRouter:
                 "has_completion_certificate": det.has_completion_certificate,
                 "has_vacation_training_log_sheet": det.has_login_sheet,
                 "has_appraisal_form": det.has_appraisal_form,
+                "form_stamp_detected": det.form_stamp_detected,
+                "form_signature_detected": det.form_signature_detected,
+                "form_verification_status": det.form_verification_status,
                 "gate_passed": det.attachment_gate_passed,
-                "ocr_evidence": det.attachment_evidence,
+                "ocr_evidence": safe_attach_ev,
             },
             "expression_audit": {
                 "word_count": det.word_count,
@@ -246,7 +280,7 @@ class FreeTierAIRouter:
                 "swap_test_and_ai_cliche_hits": det.ai_cliche_hits,
                 "ai_suspicion_heuristic": det.ai_suspicion_level,
                 "ai_generated_document_flagged": det.ai_generated_flagged,
-                "ai_forensic_evidence": det.ai_forensic_evidence,
+                "ai_forensic_evidence": safe_forensic_ev,
                 "batch_max_plagiarism_similarity_pct": plagiarism.get("max_similarity", 0.0),
             },
             "reference_audit": {
@@ -263,7 +297,7 @@ class FreeTierAIRouter:
             "AUTOMATED DETERMINISTIC AUDIT (verified directly on the original file):\n"
             f"{json.dumps(audit_summary, indent=2)}\n\n"
             "COMPRESSED STUDENT REPORT CONTENT:\n"
-            f"{compressed_text}\n\n"
+            f"{safe_compressed}\n\n"
             "Advise the lecturer on mark allocation using the KNUST C.O.E.MA rubric and return ONLY the JSON object."
         )
 
@@ -555,6 +589,7 @@ class FreeTierAIRouter:
         det: DeterministicReport,
         plagiarism: dict[str, Any],
         key_overrides: dict[str, str] | None = None,
+        filename: str = "",
     ) -> LLMGradeResult:
         """Evaluate report using the first healthy configured free-tier AI provider."""
         providers = self.available_providers(key_overrides)
@@ -569,7 +604,7 @@ class FreeTierAIRouter:
             await asyncio.sleep(settings.rate_limit_delay_seconds - elapsed)
 
         keys = self.get_runtime_keys(key_overrides)
-        user_prompt = self._build_user_prompt(compressed_text, det, plagiarism)
+        user_prompt = self._build_user_prompt(compressed_text, det, plagiarism, filename=filename)
         now = time.time()
 
         # Sort providers so non-cooled-down providers come first

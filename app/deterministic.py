@@ -153,6 +153,10 @@ class DeterministicReport:
     online_course_evidence: list[str] = field(default_factory=list)
     attachment_evidence: list[str] = field(default_factory=list)
     attachment_gate_passed: bool = False
+    form_stamp_detected: bool = False
+    form_signature_detected: bool = False
+    form_verification_status: str = ""
+    form_verification_evidence: list[str] = field(default_factory=list)
     suggested_mechanical_score: float = 0.0
 
     # Expression & AI-Generated Forensic Check (10%)
@@ -210,6 +214,10 @@ class DeterministicReport:
             "online_course_evidence": self.online_course_evidence,
             "attachment_evidence": self.attachment_evidence,
             "attachment_gate_passed": self.attachment_gate_passed,
+            "form_stamp_detected": self.form_stamp_detected,
+            "form_signature_detected": self.form_signature_detected,
+            "form_verification_status": self.form_verification_status,
+            "form_verification_evidence": self.form_verification_evidence,
             "suggested_mechanical_score": round(self.suggested_mechanical_score, 2),
             "word_count": self.word_count,
             "spelling_error_rate": round(self.spelling_error_rate, 4),
@@ -990,13 +998,32 @@ def analyze_deterministic(doc: ExtractedDocument) -> DeterministicReport:
     if is_online:
         # Pure online-course reports are exempt from physical log sheets & appraisal forms — no penalty!
         report.attachment_gate_passed = True
+        report.form_verification_status = "Exempt (Online Course)"
         report.suggested_mechanical_score = 4.5 if has_cert else 4.0
     else:
         report.attachment_gate_passed = has_login and has_appraisal
+        report.form_stamp_detected = doc.form_stamp_detected
+        report.form_signature_detected = doc.form_signature_detected
+        report.form_verification_evidence = list(doc.form_verification_evidence)
         if not has_login:
             flags.append("CRITICAL: Vacation Training Log Sheet not detected in report.")
         if not has_appraisal:
             flags.append("CRITICAL: Supervisor appraisal form not detected in report.")
+
+        if has_login or has_appraisal:
+            if doc.form_stamp_detected and doc.form_signature_detected:
+                report.form_verification_status = "Verified (Stamped & Signed)"
+            elif doc.form_stamp_detected:
+                report.form_verification_status = "Stamp Detected (Verify Signature)"
+            elif doc.form_signature_detected:
+                report.form_verification_status = "Signature Detected (Verify Stamp)"
+            else:
+                report.form_verification_status = "Needs Visual Stamp/Signature Check"
+                flags.append(
+                    "ADVISORY: Attached Log Sheet / Appraisal Form did not show a detectable colored stamp or ink signature — please verify visually."
+                )
+        else:
+            report.form_verification_status = "Missing Forms"
 
         mech_score = 2.0
         if has_login:

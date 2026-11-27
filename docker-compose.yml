@@ -3,7 +3,8 @@ services:
     build: .
     container_name: coema-ai-marker
     ports:
-      - "8000:8000"
+      # Bound to localhost only (127.0.0.1) so student reports & grades are never exposed on campus Wi-Fi/LAN
+      - "127.0.0.1:8000:8000"
     env_file:
       - path: .env
         required: false

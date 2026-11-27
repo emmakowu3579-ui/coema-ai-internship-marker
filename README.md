@@ -13,7 +13,8 @@ Designed to run reliably on **free-tier AI quotas** by combining **zero-token lo
 
 ### 1. Hybrid Zero-Token Pre-Audit (40–90% Token Savings)
 - **Student Metadata Extraction**: Extracts Student Name, Index Number, Reference Number, Programme, Host Facility, Academic Year, and Training Period — then verifies them inside the single AI call.
-- **Direct Embedded-Photo OCR (`Tesseract`)**: Automatically detects phone-photographed **KNUST `CoE-VACT` Vacation Training Log Sheets**, **Supervisor Appraisal Forms**, and **Online Course Certificates of Completion** without spending any AI vision tokens.
+- **Direct Embedded-Photo OCR (`Tesseract`) & Stamp/Signature Verification**: Automatically detects phone-photographed **KNUST `CoE-VACT` Vacation Training Log Sheets**, **Supervisor Appraisal Forms**, and **Online Course / Industry Certificates** (including AWS Certified, Coursera, Udemy, Credly, etc.), and performs zero-token local CV verification for **official colored stamps and ink signatures** on scanned forms.
+- **Zero-Token PII & Clinical Privacy Redaction**: Masks student names, index/reference numbers, emails, phone numbers, Ghana Card IDs, and labeled patient/folder IDs **before** calling external free-tier LLMs, while keeping real student records strictly local in SQLite.
 - **3-Track Placement Classification**: Distinguishes **In-Person**, **Hybrid**, and **Online Course (Exempt)** reports using a physical-forms override + cover/intro analysis + AI confirmation, plus a **1-click Lecturer Track Toggle** in the UI.
 - **AI-Generated Document Forensics**: Flags whole-document AI templates (repeating student-name running headers, scripted PDF generators like Ghostscript/ReportLab/WeasyPrint, heavy em-dash `—` overuse, web-AI zero-width spaces, and raw Markdown leakage) and applies an automatic **Expression ≤ 4.0/10** cap.
 - **Turnitin-Style Cross-Report Similarity Highlighter (0 Tokens)**: Compares passages across all reports in the batch (ignoring KNUST boilerplate) and renders **toggleable translucent colored highlight boxes** with numbered source badges directly onto the original PDF pages and Clean Text view, plus one-click page jump chips.
@@ -143,6 +144,25 @@ Open **http://localhost:8000** in your browser.
 
 ---
 
+## Data Privacy & Security Best Practices
+
+Student internship reports contain personally identifiable information (student IDs, signatures, supervisor appraisals) and—in Biomedical Engineering—must be handled with strict confidentiality under institutional policies and **Ghana's Data Protection Act, 2012 (Act 843)**:
+
+1. **Keep Student Google Drive Folders Private:**  
+   **Never** set a Google Drive folder containing student internship reports to *"Anyone with the link can view"* just to import by URL. Instead, keep the folder **private**, download the folder as a `.zip` while signed into your institutional Google account, and upload the `.zip` locally via **Upload Reports**.
+2. **Clear All & Delete Local Student Reports After Marking:**  
+   Once you have exported and safely archived your final `.xlsx`/`.csv` marksheet—especially when running on a **shared department or lab computer**:
+   - Click **Clear All** in the Web UI to wipe all student records, grades, and cached text from `data/grades.db` *(your saved AI API keys remain intact)*.
+   - **Delete all local student `.pdf`/`.docx` files from `./reports/`** (keep only `reports/README.txt`) and remove temporary marksheets from `./exports/` after archiving them securely.
+3. **Automatic PII Redaction Before Cloud AI Calls (Enabled by Default):**  
+   `PII_REDACTION_ENABLED=true` automatically masks student names, index/reference numbers, emails, phone numbers, Ghana Card IDs, and labeled clinical/patient IDs (`[STUDENT_NAME]`, `[INDEX_NUMBER]`, `[CLINICAL_ID_REDACTED]`) before sending compressed excerpts to free-tier Gemini, Groq, or OpenRouter APIs. Real student details stay strictly local in SQLite.
+4. **Localhost-Only Access (`127.0.0.1:8000`):**  
+   Both `docker-compose.yml` (`127.0.0.1:8000:8000`) and the local launchers bind strictly to localhost so student files and marks are never exposed over campus Wi-Fi or LAN.
+5. **Distribute the Student Preparation Guide Before Submission:**  
+   Share [`BMED_Student_Report_Preparation_Guide.docx`](BMED_Student_Report_Preparation_Guide.docx) with students so they export searchable PDFs, scan upright/signed/stamped KNUST forms cleanly, attach clear certificates, and **exclude all patient names, hospital folder numbers, and identifiable clinical photos**.
+
+---
+
 ### Troubleshooting
 - **Port `8000` is already in use:** In `docker-compose.yml`, change `"8000:8000"` to `"8080:8000"` (or run `uvicorn app.main:app --port 8080`) and visit `http://localhost:8080`.
 - **Docker permission error on native Linux bind mounts (`./data` or `./reports`):** Run `mkdir -p data exports reports && chmod 777 data exports reports` before `docker compose up --build -d` *(handled automatically in GitHub Codespaces by `.devcontainer/devcontainer.json`)*.
@@ -180,14 +200,18 @@ pytest --cov=app --cov-report=term-missing
 │   ├── compressor.py       # Section-aware digest builder (40-90% token savings)
 │   ├── similarity.py       # Turnitin-style 6-word shingle passage matcher
 │   ├── llm_router.py       # Multi-provider AI router with strict JSON & failover
+│   ├── privacy.py          # Zero-token PII & clinical-ID redaction before LLM calls
 │   ├── grader.py           # End-to-end hybrid grading orchestrator
 │   ├── gdrive.py           # Google Drive folder/file/Docs importer
 │   ├── exporter.py         # 2-tab KNUST Excel (.xlsx) & CSV marksheet exporter
 │   ├── main.py             # FastAPI backend, visual PDF renderer & batch worker
 │   └── static/index.html   # Minimalist frosted-glass Dashboard & Studio UI
+├── scripts/
+│   └── bootstrap_and_run.py # Cross-platform zero-dependency local bootstrapper
 ├── tests/                  # Automated offline pytest suite
 ├── .devcontainer/          # GitHub Codespaces 1-click zero-install config
 ├── .github/workflows/      # GitHub Actions CI & GHCR Docker release CD
+├── BMED_Student_Report_Preparation_Guide.docx # Distributable student OCR & privacy handout
 ├── run_local.bat           # Windows 1-click local launcher (no Docker needed)
 ├── run_local.sh            # macOS/Linux 1-click local launcher (no Docker needed)
 ├── Dockerfile              # Non-root Python 3.11 + Tesseract OCR + HEALTHCHECK

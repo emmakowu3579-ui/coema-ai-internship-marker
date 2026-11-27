@@ -24,10 +24,11 @@ class Settings(BaseSettings):
 
     provider_order: str = "gemini,groq,openrouter"
 
-    # Token budget & rate-limiting
+    # Token budget, privacy & rate-limiting
     max_llm_input_chars: int = 14500
     rate_limit_delay_seconds: float = 4.0
     enable_ocr: bool = True
+    pii_redaction_enabled: bool = True
 
     # Storage paths
     reports_dir: str = "./reports"

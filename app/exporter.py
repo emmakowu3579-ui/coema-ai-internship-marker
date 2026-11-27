@@ -72,12 +72,25 @@ def _row_values(r: dict[str, Any]) -> list[Any]:
     )
     total = round(float(r.get("total_score", 0.0)), 2)
     mode = r.get("internship_mode") or det.get("internship_mode") or "in_person"
+    fv_status = det.get("form_verification_status") or ""
+    fv_suffix = ""
+    if fv_status == "Verified (Stamped & Signed)":
+        fv_suffix = " [Stamped & Signed]"
+    elif fv_status.startswith("Stamp Detected") or fv_status.startswith("Signature Detected"):
+        fv_suffix = f" [{fv_status}]"
+    elif fv_status == "Needs Visual Stamp/Signature Check":
+        fv_suffix = " [Verify Stamp/Sign]"
+
     if mode == "online_course":
         gate = "ONLINE COURSE (CERT ✓)" if det.get("has_completion_certificate") else "ONLINE COURSE (EXEMPT)"
     elif mode == "hybrid":
-        gate = "HYBRID — COMPLETE" if r.get("attachment_gate_passed") else "HYBRID — MISSING FORM"
+        gate = (
+            f"HYBRID — COMPLETE{fv_suffix}"
+            if r.get("attachment_gate_passed")
+            else "HYBRID — MISSING FORM"
+        )
     else:
-        gate = "YES" if r.get("attachment_gate_passed") else "MISSING - CHECK"
+        gate = f"YES{fv_suffix}" if r.get("attachment_gate_passed") else "MISSING - CHECK"
     caps = r.get("safeguard_caps") or {}
     cap_labels = []
     if caps.get("ai_generated_document") or det.get("ai_generated_flagged"):

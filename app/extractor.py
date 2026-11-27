@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import fitz  # PyMuPDF
+import numpy as np
 from docx import Document as DocxDocument
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from PIL import Image, ImageOps, ImageStat
@@ -72,6 +73,9 @@ class ExtractedDocument:
     pdf_creator: str = ""
     pdf_producer: str = ""
     running_headers: list[str] = field(default_factory=list)
+    form_stamp_detected: bool = False
+    form_signature_detected: bool = False
+    form_verification_evidence: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -124,6 +128,139 @@ def _ocr_image_bytes(img_bytes: bytes) -> str:
         return ""
 
 
+_FORM_OCR_KEYWORDS = (
+    "log sheet",
+    "logbook",
+    "log-in",
+    "coe-vact",
+    "vact/",
+    "vacation training",
+    "appraisal",
+    "activities undertaken",
+    "week begins",
+    "supervisor",
+    "general comments",
+)
+
+
+def _is_knust_form_text(text: str) -> bool:
+    low = (text or "").lower()
+    return any(kw in low for kw in _FORM_OCR_KEYWORDS)
+
+
+def inspect_form_stamp_and_signature(
+    img_bytes: bytes,
+    page_label: str = "form",
+    use_ocr_boxes: bool = True,
+) -> tuple[bool, bool, list[str]]:
+    """Zero-token local CV check for official colored stamps and ink signatures on scanned forms.
+
+    1. Colored Stamp Check (Pillow + NumPy HSV): Crops y in [0.22, 0.96] so the KNUST top
+       letterhead crest is excluded, then looks for localized blue/purple/red/green ink clusters.
+    2. Signature Ink Check: Detects blue/colored handwritten strokes in the lower 65% of the form
+       AND (when Tesseract is available) checks grayscale ink stroke density right next to
+       'Signature' / 'Stamp' labels so even black-and-white scans can confirm handwritten ink.
+    """
+    try:
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(img_bytes))).convert("RGB")
+    except Exception:
+        return False, False, []
+
+    w, h = im.size
+    if w < 120 or h < 120:
+        return False, False, []
+    if w > 1000:
+        im = im.resize((1000, max(120, int(h * 1000 / w))), Image.Resampling.LANCZOS)
+        w, h = im.size
+
+    # Crop body/footer region (ignore top 22% letterhead logo & outer 3% margins)
+    y0, y1 = int(h * 0.22), int(h * 0.96)
+    x0, x1 = int(w * 0.03), int(w * 0.97)
+    roi = im.crop((x0, y0, x1, y1))
+    hsv = np.array(roi.convert("HSV"), dtype=np.uint8)
+    H, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+
+    # Classic stamp & ballpoint ink hues (exclude warm yellow/brown paper casts H=15..55)
+    blue_purple = (H >= 135) & (H <= 218) & (S >= 60) & (V >= 35) & (V <= 230)
+    red_ink = ((H <= 12) | (H >= 238)) & (S >= 75) & (V >= 45) & (V <= 225)
+    green_ink = (H >= 65) & (H <= 118) & (S >= 65) & (V >= 35) & (V <= 220)
+    ink = blue_purple | red_ink | green_ink
+
+    rh, rw = ink.shape
+    bh, bw = max(12, rh // 12), max(12, rw // 12)
+    max_blk = 0.0
+    dense_blocks = 0
+    for r in range(0, max(1, rh - bh + 1), max(1, bh // 2)):
+        for c in range(0, max(1, rw - bw + 1), max(1, bw // 2)):
+            d = float(ink[r : r + bh, c : c + bw].mean())
+            if d > max_blk:
+                max_blk = d
+            if d >= 0.035:
+                dense_blocks += 1
+
+    total_ink_pct = float(ink.mean()) * 100.0
+    lower_half_blue_pct = float(blue_purple[rh // 3 :, :].mean()) * 100.0
+
+    has_stamp = bool(
+        (max_blk >= 0.045 and total_ink_pct >= 0.14)
+        or (max_blk >= 0.035 and dense_blocks >= 5 and total_ink_pct >= 0.12)
+    )
+    has_signature = bool(lower_half_blue_pct >= 0.12)
+    evidence: list[str] = []
+
+    if has_stamp:
+        evidence.append(
+            f"{page_label}: Colored official stamp ink cluster detected (peak {max_blk * 100:.1f}%)"
+        )
+    if has_signature:
+        evidence.append(
+            f"{page_label}: Colored handwritten pen ink detected in lower form region"
+        )
+
+    # Grayscale label-adjacent ink verification (catches black-ink & B&W-scanned signatures/stamps)
+    if use_ocr_boxes and settings.enable_ocr and _TESSERACT_IMPORTED:
+        try:
+            gray = np.array(ImageOps.autocontrast(im.convert("L"), cutoff=2), dtype=np.uint8)
+            data = pytesseract.image_to_data(gray, output_type=pytesseract.Output.DICT, config="--psm 6")
+            for i, raw_txt in enumerate(data.get("text", [])):
+                tok = (raw_txt or "").strip().lower()
+                if not tok or not any(k in tok for k in ("sign", "stamp", "official")):
+                    continue
+                ly = int(data["top"][i])
+                if ly < int(h * 0.22):
+                    continue
+                lx, lw, lh = int(data["left"][i]), int(data["width"][i]), max(8, int(data["height"][i]))
+                # Inspect area immediately to the right and slightly below the label
+                rx0 = min(w - 1, lx + lw + 4)
+                rx1 = min(w, lx + lw + int(w * 0.26))
+                ry0 = max(0, ly - lh)
+                ry1 = min(h, ly + lh * 3)
+                patch = gray[ry0:ry1, rx0:rx1]
+                if patch.size == 0:
+                    continue
+                dark = patch < 155
+                # Strip straight horizontal rule lines (>45% dark across a row)
+                row_means = dark.mean(axis=1)
+                non_line = dark[row_means < 0.45]
+                if non_line.size == 0:
+                    continue
+                ink_pct = float(non_line.mean()) * 100.0
+                if "sign" in tok and ink_pct >= 2.5 and not has_signature:
+                    has_signature = True
+                    evidence.append(
+                        f"{page_label}: Signature ink strokes confirmed beside '{raw_txt.strip()}' ({ink_pct:.1f}%)"
+                    )
+                elif ("stamp" in tok or "official" in tok) and ink_pct >= 4.5 and not has_stamp:
+                    has_stamp = True
+                    evidence.append(
+                        f"{page_label}: Stamp ink impression confirmed beside '{raw_txt.strip()}' ({ink_pct:.1f}%)"
+                    )
+        except Exception as exc:
+            logger.debug("Signature/stamp box inspection skipped on %s: %s", page_label, exc)
+
+    return has_stamp, has_signature, evidence
+
+
 def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> ExtractedDocument:
     doc = fitz.open(str(file_path))
     pages: list[PageData] = []
@@ -139,6 +276,9 @@ def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extra
     xref_page_counts: dict[int, int] = {}
     body_figure_xrefs: list[int] = []
     running_headers: list[str] = []
+    form_stamp_detected = False
+    form_signature_detected = False
+    form_verification_evidence: list[str] = []
     pdf_meta = doc.metadata or {}
     pdf_creator = str(pdf_meta.get("creator") or "").strip()
     pdf_producer = str(pdf_meta.get("producer") or "").strip()
@@ -280,6 +420,17 @@ def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extra
                                 part_txt = _ocr_image_bytes(extracted["image"])
                                 if part_txt:
                                     ocr_parts.append(part_txt)
+                                    # Check scanned KNUST log sheets / appraisal forms for official stamp & ink signature
+                                    if _is_knust_form_text(f"{text}\n{part_txt}") and not (
+                                        form_stamp_detected and form_signature_detected
+                                    ):
+                                        st_ok, sig_ok, fv_ev = inspect_form_stamp_and_signature(
+                                            extracted["image"],
+                                            page_label=f"Page {page_num}",
+                                        )
+                                        form_stamp_detected = form_stamp_detected or st_ok
+                                        form_signature_detected = form_signature_detected or sig_ok
+                                        form_verification_evidence.extend(fv_ev)
                         except Exception as exc:
                             logger.debug("PDF page %d embedded image OCR error: %s", page_num, exc)
 
@@ -342,6 +493,9 @@ def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extra
         pdf_creator=pdf_creator,
         pdf_producer=pdf_producer,
         running_headers=running_headers,
+        form_stamp_detected=form_stamp_detected,
+        form_signature_detected=form_signature_detected,
+        form_verification_evidence=form_verification_evidence[:6],
     )
 
 
@@ -398,6 +552,9 @@ def _extract_docx(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extr
     ocr_chunks: list[str] = []
     ocr_performed = False
     scanned_pages: list[int] = []
+    form_stamp_detected = False
+    form_signature_detected = False
+    form_verification_evidence: list[str] = []
     if run_ocr and settings.enable_ocr and _TESSERACT_IMPORTED and total_images > 0:
         img_index = 0
         for rel in doc.part.rels.values():
@@ -440,6 +597,13 @@ def _extract_docx(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extr
                             ocr_chunks.append(f"[OCR_EMBEDDED_IMAGE_{img_index}]\n{txt}")
                             ocr_performed = True
                             scanned_pages.append(img_index)
+                            if _is_knust_form_text(txt) and not (form_stamp_detected and form_signature_detected):
+                                st_ok, sig_ok, fv_ev = inspect_form_stamp_and_signature(
+                                    blob, page_label=f"Image {img_index}"
+                                )
+                                form_stamp_detected = form_stamp_detected or st_ok
+                                form_signature_detected = form_signature_detected or sig_ok
+                                form_verification_evidence.extend(fv_ev)
                 except Exception:
                     pass
 
@@ -502,6 +666,9 @@ def _extract_docx(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extr
         pdf_creator=docx_author,
         pdf_producer=docx_mod,
         running_headers=docx_headers,
+        form_stamp_detected=form_stamp_detected,
+        form_signature_detected=form_signature_detected,
+        form_verification_evidence=form_verification_evidence[:6],
     )
 
 

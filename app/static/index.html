@@ -951,6 +951,13 @@
             ...(mode === 'hybrid' ? [pillHtml('Track', 'Hybrid (On-Site + Online)', true)] : []),
             pillHtml('Log Sheet', det.has_login_sheet ? 'Attached' : 'Missing', det.has_login_sheet),
             pillHtml('Appraisal Form', det.has_appraisal_form ? 'Attached' : 'Missing', det.has_appraisal_form),
+            ...(det.form_verification_status && (det.has_login_sheet || det.has_appraisal_form)
+              ? [pillHtml(
+                  'Stamp & Sign',
+                  det.form_verification_status,
+                  Boolean(det.form_stamp_detected || det.form_signature_detected)
+                )]
+              : []),
           ];
       const isAiFlagged = Boolean(det.ai_generated_flagged || (r.safeguard_caps && r.safeguard_caps.ai_generated_document));
       const pills = [

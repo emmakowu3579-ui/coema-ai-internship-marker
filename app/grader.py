@@ -12,6 +12,7 @@ from app.compressor import compress_report
 from app.deterministic import DeterministicReport, analyze_deterministic, compute_batch_plagiarism
 from app.extractor import compute_file_hash, extract_document
 from app.llm_router import NoProvidersConfiguredError, router
+from app.privacy import is_redacted_placeholder
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,7 @@ async def process_single_report(
                 det=det,
                 plagiarism=plagiarism,
                 key_overrides=runtime_keys,
+                filename=doc.filename,
             )
             scores = llm_res.scores
             justifications = llm_res.justifications
@@ -187,11 +189,16 @@ async def process_single_report(
                 else:
                     det.attachment_gate_passed = det.has_login_sheet and det.has_appraisal_form
 
-            # Enrich/verify student details using AI cover-page reading
+            # Enrich/verify non-PII details using AI reading while protecting locally extracted student PII
             for k, v in llm_res.student_details.items():
-                if v and (
+                if not v or is_redacted_placeholder(v):
+                    continue
+                if k in ("student_name", "index_number", "reference_number"):
+                    if verified_stu.get(k) in ("Unknown", "", Path(doc.filename).stem):
+                        verified_stu[k] = v
+                elif (
                     verified_stu.get(k) in ("Unknown", "", Path(doc.filename).stem)
-                    or k in ("student_name", "company_name", "programme", "training_period")
+                    or k in ("company_name", "programme", "training_period")
                 ):
                     verified_stu[k] = v
         except NoProvidersConfiguredError as exc:
