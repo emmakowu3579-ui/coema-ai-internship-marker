@@ -11,6 +11,7 @@ import hashlib
 import io
 import logging
 import re
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,11 @@ class ExtractedDocument:
     form_stamp_detected: bool = False
     form_signature_detected: bool = False
     form_verification_evidence: list[str] = field(default_factory=list)
+    docx_edit_minutes: int | None = None
+    docx_revision_count: int | None = None
+    docx_application: str = ""
+    camera_exif_photo_count: int = 0
+    camera_exif_dates: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -261,6 +267,43 @@ def inspect_form_stamp_and_signature(
     return has_stamp, has_signature, evidence
 
 
+def _extract_photo_exif(img_bytes: bytes) -> str | None:
+    """Return camera/capture timestamp label if image carries authentic camera EXIF metadata."""
+    try:
+        im = Image.open(io.BytesIO(img_bytes))
+        exif = im.getexif()
+        if not exif:
+            return None
+        make = str(exif.get(271, "") or "").strip()
+        model = str(exif.get(272, "") or "").strip()
+        dt = str(exif.get(36867, "") or exif.get(306, "") or "").strip()
+        if not (make or model or dt):
+            return None
+        cam = f"{make} {model}".strip()[:32]
+        date_only = dt.split(" ")[0].replace(":", "-") if dt else ""
+        if date_only and cam:
+            return f"{date_only} ({cam})"
+        return date_only or cam
+    except Exception:
+        return None
+
+
+def _extract_docx_app_provenance(file_path: Path) -> tuple[int | None, str]:
+    """Read TotalTime (editing minutes) & Application from DOCX docProps/app.xml safely."""
+    try:
+        with zipfile.ZipFile(str(file_path), "r") as zf:
+            if "docProps/app.xml" not in zf.namelist():
+                return None, ""
+            xml_txt = zf.read("docProps/app.xml").decode("utf-8", errors="ignore")
+        m_time = re.search(r"<TotalTime>\s*(\d+)\s*</TotalTime>", xml_txt)
+        m_app = re.search(r"<Application>\s*([^<]+?)\s*</Application>", xml_txt)
+        edit_mins = int(m_time.group(1)) if m_time else None
+        app_name = m_app.group(1).strip() if m_app else ""
+        return edit_mins, app_name
+    except Exception:
+        return None, ""
+
+
 def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> ExtractedDocument:
     doc = fitz.open(str(file_path))
     pages: list[PageData] = []
@@ -279,6 +322,8 @@ def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extra
     form_stamp_detected = False
     form_signature_detected = False
     form_verification_evidence: list[str] = []
+    exif_checked_xrefs: set[int] = set()
+    camera_exif_dates: list[str] = []
     pdf_meta = doc.metadata or {}
     pdf_creator = str(pdf_meta.get("creator") or "").strip()
     pdf_producer = str(pdf_meta.get("producer") or "").strip()
@@ -338,17 +383,23 @@ def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extra
                     xr = img_info.get("xref", 0)
                     if xr:
                         body_figure_xrefs.append(xr)
-                        # Check for corrupted / solid blacked-out image blocks (BMED Section E)
-                        if len(corrupted_image_issues) < 6:
+                        # Check for corrupted / solid blacked-out image blocks (BMED Section E) & camera EXIF
+                        if len(corrupted_image_issues) < 6 or (len(exif_checked_xrefs) < 25 and xr not in exif_checked_xrefs):
                             try:
                                 raw_im = doc.extract_image(xr)
                                 if raw_im and raw_im.get("image"):
-                                    im_gray = Image.open(io.BytesIO(raw_im["image"])).convert("L")
-                                    stat = ImageStat.Stat(im_gray)
-                                    if stat.mean[0] < 12.0 and stat.stddev[0] < 10.0:
-                                        corrupted_image_issues.append(
-                                            f"Page {page_num}: Corrupted or solid blacked-out image block detected."
-                                        )
+                                    if xr not in exif_checked_xrefs and len(exif_checked_xrefs) < 25:
+                                        exif_checked_xrefs.add(xr)
+                                        exif_tag = _extract_photo_exif(raw_im["image"])
+                                        if exif_tag:
+                                            camera_exif_dates.append(exif_tag)
+                                    if len(corrupted_image_issues) < 6:
+                                        im_gray = Image.open(io.BytesIO(raw_im["image"])).convert("L")
+                                        stat = ImageStat.Stat(im_gray)
+                                        if stat.mean[0] < 12.0 and stat.stddev[0] < 10.0:
+                                            corrupted_image_issues.append(
+                                                f"Page {page_num}: Corrupted or solid blacked-out image block detected."
+                                            )
                             except Exception:
                                 pass
                 if w > page_rect.width * 0.96 or h > page_rect.height * 0.96:
@@ -496,6 +547,8 @@ def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extra
         form_stamp_detected=form_stamp_detected,
         form_signature_detected=form_signature_detected,
         form_verification_evidence=form_verification_evidence[:6],
+        camera_exif_photo_count=len(camera_exif_dates),
+        camera_exif_dates=camera_exif_dates[:8],
     )
 
 
@@ -548,22 +601,27 @@ def _extract_docx(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extr
         except Exception:
             pass
 
-    # Check embedded image blobs for scanned log-in sheet / appraisal form via OCR
+    # Check embedded image blobs for camera EXIF metadata and (when OCR enabled) scanned forms/certificates
     ocr_chunks: list[str] = []
     ocr_performed = False
     scanned_pages: list[int] = []
     form_stamp_detected = False
     form_signature_detected = False
     form_verification_evidence: list[str] = []
-    if run_ocr and settings.enable_ocr and _TESSERACT_IMPORTED and total_images > 0:
+    camera_exif_dates: list[str] = []
+    if total_images > 0:
         img_index = 0
         for rel in doc.part.rels.values():
             if "image" in rel.target_ref:
                 img_index += 1
                 try:
                     blob = rel.target_part.blob
-                    # Only OCR larger images (> 40KB, likely scanned forms/pages, not small logos)
-                    if len(blob) > 35_000:
+                    if len(camera_exif_dates) < 8:
+                        exif_tag = _extract_photo_exif(blob)
+                        if exif_tag:
+                            camera_exif_dates.append(exif_tag)
+                    # Only OCR larger images (> 35KB, likely scanned forms/pages, not small logos)
+                    if run_ocr and settings.enable_ocr and _TESSERACT_IMPORTED and len(blob) > 35_000:
                         txt = _ocr_image_bytes(blob)
                         if any(
                             kw in txt.lower()
@@ -644,6 +702,12 @@ def _extract_docx(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extr
             pass
     docx_author = str(getattr(doc.core_properties, "author", "") or "").strip()
     docx_mod = str(getattr(doc.core_properties, "last_modified_by", "") or "").strip()
+    raw_rev = getattr(doc.core_properties, "revision", None)
+    try:
+        docx_revision_count = int(raw_rev) if raw_rev is not None else None
+    except (TypeError, ValueError):
+        docx_revision_count = None
+    docx_edit_minutes, docx_application = _extract_docx_app_provenance(file_path)
 
     return ExtractedDocument(
         filename=file_path.name,
@@ -664,11 +728,16 @@ def _extract_docx(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extr
         image_sizing_issues=image_sizing_issues[:10],
         ocr_performed=ocr_performed,
         pdf_creator=docx_author,
-        pdf_producer=docx_mod,
+        pdf_producer=docx_mod or docx_application,
         running_headers=docx_headers,
         form_stamp_detected=form_stamp_detected,
         form_signature_detected=form_signature_detected,
         form_verification_evidence=form_verification_evidence[:6],
+        docx_edit_minutes=docx_edit_minutes,
+        docx_revision_count=docx_revision_count,
+        docx_application=docx_application,
+        camera_exif_photo_count=len(camera_exif_dates),
+        camera_exif_dates=camera_exif_dates[:8],
     )
 
 

@@ -54,6 +54,7 @@ def init_db() -> None:
                 justifications_json TEXT DEFAULT '{}',
                 safeguard_caps_json TEXT DEFAULT '{}',
                 examiner_checklist_json TEXT DEFAULT '{}',
+                viva_questions_json TEXT DEFAULT '[]',
                 ai_content_assessment TEXT DEFAULT '',
                 overall_remarks TEXT DEFAULT '',
                 lecturer_notes TEXT DEFAULT '',
@@ -85,6 +86,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE reports ADD COLUMN safeguard_caps_json TEXT DEFAULT '{}'")
         if "examiner_checklist_json" not in cols:
             conn.execute("ALTER TABLE reports ADD COLUMN examiner_checklist_json TEXT DEFAULT '{}'")
+        if "viva_questions_json" not in cols:
+            conn.execute("ALTER TABLE reports ADD COLUMN viva_questions_json TEXT DEFAULT '[]'")
         if "internship_mode" not in cols:
             conn.execute("ALTER TABLE reports ADD COLUMN internship_mode TEXT DEFAULT 'in_person'")
         # Auto-migrate deprecated Gemini 2.5 Flash setting to fast Gemini 3.5 Flash-Lite
@@ -178,6 +181,7 @@ ALLOWED_REPORT_COLUMNS = frozenset(
         "justifications_json",
         "safeguard_caps_json",
         "examiner_checklist_json",
+        "viva_questions_json",
         "ai_content_assessment",
         "overall_remarks",
         "lecturer_notes",
@@ -434,6 +438,7 @@ def _deserialize_report(row: sqlite3.Row) -> dict[str, Any]:
         "justifications": json.loads(row["justifications_json"] or "{}"),
         "safeguard_caps": json.loads(row["safeguard_caps_json"] or "{}") if "safeguard_caps_json" in row.keys() else {},
         "examiner_checklist": json.loads(row["examiner_checklist_json"] or "{}") if "examiner_checklist_json" in row.keys() else {},
+        "viva_questions": json.loads(row["viva_questions_json"] or "[]") if "viva_questions_json" in row.keys() else [],
         "ai_content_assessment": row["ai_content_assessment"],
         "overall_remarks": row["overall_remarks"],
         "lecturer_notes": row["lecturer_notes"],

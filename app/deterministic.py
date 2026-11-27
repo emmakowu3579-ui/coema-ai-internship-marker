@@ -168,6 +168,13 @@ class DeterministicReport:
     ai_suspicion_level: str = "Low"  # Low, Moderate, High
     ai_generated_flagged: bool = False
     ai_forensic_evidence: list[str] = field(default_factory=list)
+    docx_edit_minutes: int | None = None
+    docx_revision_count: int | None = None
+    camera_exif_photo_count: int = 0
+    camera_exif_dates: list[str] = field(default_factory=list)
+    site_specificity_score: int = 0
+    authenticity_verdict: str = "Authentic"
+    authenticity_rationale: str = ""
 
     # References (2%) — including 1:1 IEEE citation matching
     has_references_section: bool = False
@@ -227,6 +234,13 @@ class DeterministicReport:
             "ai_suspicion_level": self.ai_suspicion_level,
             "ai_generated_flagged": self.ai_generated_flagged,
             "ai_forensic_evidence": self.ai_forensic_evidence,
+            "docx_edit_minutes": self.docx_edit_minutes,
+            "docx_revision_count": self.docx_revision_count,
+            "camera_exif_photo_count": self.camera_exif_photo_count,
+            "camera_exif_dates": self.camera_exif_dates,
+            "site_specificity_score": self.site_specificity_score,
+            "authenticity_verdict": self.authenticity_verdict,
+            "authenticity_rationale": self.authenticity_rationale,
             "has_references_section": self.has_references_section,
             "reference_count": self.reference_count,
             "ieee_compliant_count": self.ieee_compliant_count,
@@ -800,6 +814,19 @@ def _detect_ai_document_forensics(
     elif cliche_count >= 2:
         score += 1
 
+    # 4. DOCX authoring provenance forensics (edit duration & single-revision bulk paste)
+    if doc.file_type == "docx":
+        if doc.docx_edit_minutes is not None and doc.docx_edit_minutes <= 10 and word_count >= 1200:
+            score += 2
+            evidence.append(
+                f"DOCX editing time is only {doc.docx_edit_minutes} min for ~{word_count:,} words (possible bulk AI paste or scripted export)"
+            )
+        if doc.docx_revision_count is not None and doc.docx_revision_count <= 1 and word_count >= 1500:
+            score += 1
+            evidence.append(
+                f"DOCX saved with only {doc.docx_revision_count} revision for ~{word_count:,} words"
+            )
+
     flagged = has_student_name_header or score >= 4
     if flagged:
         level = "High"
@@ -809,6 +836,198 @@ def _detect_ai_document_forensics(
         level = "Low"
 
     return flagged, level, evidence
+
+
+def _compute_site_specificity(doc: ExtractedDocument) -> tuple[int, list[str]]:
+    """Measure concrete site/equipment/measurement grounding that pure AI fabrications usually lack."""
+    txt = doc.full_text
+    low = txt.lower()
+    hits: list[str] = []
+
+    brand_models = (
+        "mindray",
+        "philips",
+        "siemens",
+        "drager",
+        "dräger",
+        "fluke",
+        "baxter",
+        "nihon kohden",
+        "fresenius",
+        "olympus",
+        "shimadzu",
+        "arduino",
+        "stm32",
+        "esp32",
+        "raspberry pi",
+        "solidworks",
+        "autocad",
+        "matlab",
+        "proteus",
+        "kicad",
+        "ec2",
+        "vpc",
+        "iam",
+        "ubuntu",
+        "cisco",
+        "plc",
+        "scada",
+    )
+    matched_brands = [b for b in brand_models if re.search(rf"\b{re.escape(b)}\b", low)]
+    if matched_brands:
+        hits.append(f"Named equipment/tools ({', '.join(matched_brands[:4])})")
+
+    # Technical measurements with engineering units
+    unit_matches = re.findall(
+        r"\b\d+(?:\.\d+)?\s*(?:mmHg|mV|kV|mA|Hz|kHz|MHz|Ohm|°C|psi|bar|L/min|BPM|SpO2|dB|kW|ms|mm|cm)\b",
+        txt,
+    )
+    if len(unit_matches) >= 3:
+        hits.append(f"Quantitative measurements ({len(unit_matches)} values with units)")
+
+    # Concrete operational friction / hands-on clinical/workshop markers
+    ops_terms = (
+        "fuse",
+        "power supply",
+        "cuff",
+        "probe",
+        "sensor",
+        "error code",
+        "spare part",
+        "fault",
+        "calibrat",
+        "autoclave",
+        "steriliz",
+        "preventive maintenance",
+        "troubleshoot",
+        "icu",
+        "nicu",
+        "theatre",
+        "ward",
+    )
+    matched_ops = [t for t in ops_terms if t in low]
+    if len(matched_ops) >= 3:
+        hits.append(f"Hands-on operational details ({len(matched_ops)} markers)")
+
+    score = min(4, len(matched_brands)) + (2 if len(unit_matches) >= 3 else (1 if unit_matches else 0)) + min(4, len(matched_ops) // 2)
+    return score, hits
+
+
+def compute_authenticity_verdict(
+    *,
+    ai_flagged: bool,
+    ai_suspicion_level: str,
+    internship_mode: str,
+    has_login_sheet: bool,
+    has_appraisal_form: bool,
+    form_stamp_detected: bool,
+    form_signature_detected: bool,
+    has_completion_certificate: bool,
+    camera_exif_photo_count: int,
+    site_specificity_score: int,
+    logbook_contradiction: bool = False,
+) -> tuple[str, str]:
+    """Classify report into 3 actionable tiers separating Placement Authenticity from AI Drafting.
+
+    Returns (verdict, concise_rationale):
+      - 'Authentic'
+      - 'Real Placement + AI-Assisted Draft'
+      - 'Suspected AI Fabrication — Needs Viva'
+    """
+    if logbook_contradiction:
+        return (
+            "Suspected AI Fabrication — Needs Viva",
+            "Contradiction detected between report claims and attached logbook; conduct 60-second Micro-Viva.",
+        )
+
+    is_ai_suspect = ai_flagged or ai_suspicion_level == "High"
+    if not is_ai_suspect:
+        proof_parts: list[str] = []
+        if internship_mode == "online_course":
+            if has_completion_certificate:
+                proof_parts.append("certificate detected")
+        else:
+            if has_login_sheet and has_appraisal_form:
+                if form_stamp_detected or form_signature_detected:
+                    proof_parts.append("signed/stamped KNUST forms")
+                else:
+                    proof_parts.append("KNUST forms attached")
+        if camera_exif_photo_count > 0:
+            proof_parts.append(f"{camera_exif_photo_count} original camera EXIF photo(s)")
+        if site_specificity_score >= 4:
+            proof_parts.append(f"strong technical specificity ({site_specificity_score}/10)")
+        rationale = (
+            "No strong AI-generation fingerprints"
+            + (f"; grounded by {', '.join(proof_parts)}." if proof_parts else ".")
+        )
+        return "Authentic", rationale
+
+    # AI writing or document forensics WERE triggered — now check independent proof of real placement!
+    placement_proofs: list[str] = []
+    if internship_mode == "online_course":
+        if has_completion_certificate:
+            placement_proofs.append("verified course/industry certificate")
+        if site_specificity_score >= 3:
+            placement_proofs.append(f"concrete technical lab details ({site_specificity_score}/10)")
+        real_placement_confirmed = has_completion_certificate and site_specificity_score >= 3
+    else:
+        if has_login_sheet and has_appraisal_form and (form_stamp_detected or form_signature_detected):
+            placement_proofs.append("signed/stamped KNUST Log Sheet & Appraisal Form")
+        elif has_login_sheet and has_appraisal_form:
+            placement_proofs.append("KNUST Log Sheet & Appraisal Form attached")
+        if camera_exif_photo_count > 0:
+            placement_proofs.append(f"{camera_exif_photo_count} camera EXIF site photo(s)")
+        if site_specificity_score >= 4:
+            placement_proofs.append(f"site-specific technical grounding ({site_specificity_score}/10)")
+        real_placement_confirmed = bool(
+            (has_login_sheet and has_appraisal_form and (form_stamp_detected or form_signature_detected))
+            or (has_login_sheet and camera_exif_photo_count >= 1)
+            or (has_login_sheet and has_appraisal_form and site_specificity_score >= 4)
+        )
+
+    if real_placement_confirmed:
+        return (
+            "Real Placement + AI-Assisted Draft",
+            f"AI drafting/template signals detected, but real placement is corroborated by {', '.join(placement_proofs)}. Apply Expression deduction rather than failing the placement.",
+        )
+
+    return (
+        "Suspected AI Fabrication — Needs Viva",
+        "Strong AI-generation signals combined with weak or missing independent placement proof (unsigned/missing forms, missing certificate, or low technical specificity). Conduct 60-second Micro-Viva.",
+    )
+
+
+def generate_fallback_viva_questions(doc: ExtractedDocument, det: DeterministicReport) -> list[str]:
+    """Zero-token fallback generating 3 tailored 60-second Micro-Viva spot-check questions."""
+    host = det.company_name if det.company_name and det.company_name != "Unknown" else "your host facility/programme"
+    q_list: list[str] = []
+
+    if det.figure_captions:
+        fnum, fcap = det.figure_captions[0]
+        q_list.append(
+            f"Without looking at your report, walk through Figure {fnum} ('{fcap[:70]}') — what exact problem or step were you performing when you captured it?"
+        )
+    else:
+        q_list.append(
+            f"Name two specific pieces of equipment, systems, or lab exercises you personally handled at {host}, and describe one fault or challenge you encountered."
+        )
+
+    if det.internship_mode == "online_course":
+        q_list.append(
+            "Explain one hands-on lab, project, or assessment from your online course in your own words — what input did you configure and how did you verify the output?"
+        )
+        q_list.append(
+            "Show or state how your completion/industry certificate can be independently verified (platform account or validation URL)."
+        )
+    else:
+        q_list.append(
+            f"Who was your direct unit supervisor at {host}, which specific room/ward/workshop did you report to daily, and what tools did you use most frequently?"
+        )
+        q_list.append(
+            "Pick one week from your Vacation Training Log Sheet and explain step-by-step how you tested or verified that your repair/maintenance task succeeded safely."
+        )
+
+    return q_list[:3]
 
 
 def _check_expression_heuristics(full_text: str) -> dict[str, Any]:
@@ -1048,11 +1267,33 @@ def analyze_deterministic(doc: ExtractedDocument) -> DeterministicReport:
     )
     report.ai_generated_flagged = ai_flagged
     report.ai_forensic_evidence = forensic_ev
+    report.docx_edit_minutes = doc.docx_edit_minutes
+    report.docx_revision_count = doc.docx_revision_count
+    report.camera_exif_photo_count = doc.camera_exif_photo_count
+    report.camera_exif_dates = list(doc.camera_exif_dates)
+    spec_score, _ = _compute_site_specificity(doc)
+    report.site_specificity_score = spec_score
+
     # Escalate suspicion level if forensics detected stronger signals than prose heuristics alone
     rank = {"Low": 0, "Moderate": 1, "High": 2}
     report.ai_suspicion_level = (
         forensic_level if rank[forensic_level] >= rank[expr["ai_suspicion_level"]] else expr["ai_suspicion_level"]
     )
+
+    verdict, rationale = compute_authenticity_verdict(
+        ai_flagged=ai_flagged,
+        ai_suspicion_level=report.ai_suspicion_level,
+        internship_mode=report.internship_mode,
+        has_login_sheet=report.has_login_sheet,
+        has_appraisal_form=report.has_appraisal_form,
+        form_stamp_detected=report.form_stamp_detected,
+        form_signature_detected=report.form_signature_detected,
+        has_completion_certificate=report.has_completion_certificate,
+        camera_exif_photo_count=report.camera_exif_photo_count,
+        site_specificity_score=report.site_specificity_score,
+    )
+    report.authenticity_verdict = verdict
+    report.authenticity_rationale = rationale
 
     if ai_flagged:
         flags.append(

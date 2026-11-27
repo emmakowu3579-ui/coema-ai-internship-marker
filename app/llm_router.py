@@ -151,7 +151,12 @@ REQUIRED JSON SCHEMA:
     "reference": "<lecturer rationale & adjustment cue>"
   },
   "ai_content_assessment": "<Low|Moderate|High> - <1 sentence cue for lecturer>",
-  "overall_remarks": "<2-4 sentence Lecturer Decision Brief summarizing calibre, any safeguard ceiling triggered, and specific moderation checks for mark allocation>"
+  "overall_remarks": "<2-4 sentence Lecturer Decision Brief summarizing calibre, any safeguard ceiling triggered, and specific moderation checks for mark allocation>",
+  "viva_questions": [
+    "<Specific 1-sentence oral verification question referencing a concrete device, fault, lab, or figure from this report>",
+    "<Specific 1-sentence oral verification question checking hands-on procedure/tools used at the host facility/course>",
+    "<Specific 1-sentence oral verification question testing understanding of a key result, observation, or verification step>"
+  ]
 }
 """
 
@@ -171,6 +176,7 @@ class LLMGradeResult:
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
+    viva_questions: list[str] | None = None
 
 
 class FreeTierAIRouter:
@@ -281,6 +287,11 @@ class FreeTierAIRouter:
                 "ai_suspicion_heuristic": det.ai_suspicion_level,
                 "ai_generated_document_flagged": det.ai_generated_flagged,
                 "ai_forensic_evidence": safe_forensic_ev,
+                "authenticity_verdict_precheck": det.authenticity_verdict,
+                "site_specificity_score_out_of_10": det.site_specificity_score,
+                "camera_exif_photo_count": det.camera_exif_photo_count,
+                "docx_edit_minutes": det.docx_edit_minutes,
+                "docx_revision_count": det.docx_revision_count,
                 "batch_max_plagiarism_similarity_pct": plagiarism.get("max_similarity", 0.0),
             },
             "reference_audit": {
@@ -402,6 +413,14 @@ class FreeTierAIRouter:
         remarks = str(parsed.get("overall_remarks", "")).strip()
         return student_details, internship_mode, safeguard_caps, examiner_checklist, scores, justifications, ai_assess, remarks
 
+    @staticmethod
+    def _extract_viva_questions(parsed: dict[str, Any]) -> list[str]:
+        raw_vq = parsed.get("viva_questions")
+        if not isinstance(raw_vq, list):
+            return []
+        cleaned = [str(q).strip() for q in raw_vq if str(q).strip()]
+        return cleaned[:3]
+
     GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
         "type": "OBJECT",
         "properties": {
@@ -460,6 +479,7 @@ class FreeTierAIRouter:
             },
             "ai_content_assessment": {"type": "STRING"},
             "overall_remarks": {"type": "STRING"},
+            "viva_questions": {"type": "ARRAY", "items": {"type": "STRING"}},
         },
         "required": ["scores", "justifications", "overall_remarks"],
     }
@@ -645,6 +665,7 @@ class FreeTierAIRouter:
 
                     parsed = self._parse_json_response(raw_text)
                     stu_details, ai_mode, caps, chk, scores, justifications, ai_assess, remarks = self._validate_and_clamp(parsed)
+                    viva_qs = self._extract_viva_questions(parsed)
                     return LLMGradeResult(
                         student_details=stu_details,
                         internship_mode=ai_mode,
@@ -659,6 +680,7 @@ class FreeTierAIRouter:
                         prompt_tokens=p_tok,
                         completion_tokens=c_tok,
                         total_tokens=p_tok + c_tok,
+                        viva_questions=viva_qs,
                     )
                 except RateLimitError as rle:
                     self._cooldowns[prov] = time.time() + min(120.0, max(15.0, rle.retry_after))

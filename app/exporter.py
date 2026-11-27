@@ -93,6 +93,9 @@ def _row_values(r: dict[str, Any]) -> list[Any]:
         gate = f"YES{fv_suffix}" if r.get("attachment_gate_passed") else "MISSING - CHECK"
     caps = r.get("safeguard_caps") or {}
     cap_labels = []
+    auth_verdict = det.get("authenticity_verdict") or ""
+    if auth_verdict and auth_verdict != "Authentic":
+        cap_labels.append(auth_verdict)
     if caps.get("ai_generated_document") or det.get("ai_generated_flagged"):
         cap_labels.append("AI-Generated (Expr <=4.0)")
     if caps.get("activities_table_summary_cap"):

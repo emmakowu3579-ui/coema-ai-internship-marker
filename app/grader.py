@@ -9,7 +9,13 @@ from typing import Any
 
 from app import database as db
 from app.compressor import compress_report
-from app.deterministic import DeterministicReport, analyze_deterministic, compute_batch_plagiarism
+from app.deterministic import (
+    DeterministicReport,
+    analyze_deterministic,
+    compute_authenticity_verdict,
+    compute_batch_plagiarism,
+    generate_fallback_viva_questions,
+)
 from app.extractor import compute_file_hash, extract_document
 from app.llm_router import NoProvidersConfiguredError, router
 from app.privacy import is_redacted_placeholder
@@ -138,6 +144,7 @@ async def process_single_report(
         "logbook_contradiction_found": False,
     }
     examiner_checklist: dict[str, dict[str, str]] = {}
+    viva_questions: list[str] = generate_fallback_viva_questions(doc, det)
     verified_stu = {
         "student_name": det.student_name,
         "index_number": det.index_number,
@@ -165,6 +172,8 @@ async def process_single_report(
                 safeguard_caps["ai_generated_document"] = True
                 scores["expression"] = min(scores.get("expression", 4.0), 4.0)
             examiner_checklist = llm_res.examiner_checklist
+            if llm_res.viva_questions:
+                viva_questions = llm_res.viva_questions
             ai_assess = llm_res.ai_content_assessment
             remarks = llm_res.overall_remarks
             provider_used = llm_res.provider
@@ -188,6 +197,21 @@ async def process_single_report(
                     ]
                 else:
                     det.attachment_gate_passed = det.has_login_sheet and det.has_appraisal_form
+
+            # Reconcile 3-tier Authenticity Verdict with final LLM mode, AI flag & logbook contradiction audit
+            det.authenticity_verdict, det.authenticity_rationale = compute_authenticity_verdict(
+                ai_flagged=bool(det.ai_generated_flagged or safeguard_caps.get("ai_generated_document")),
+                ai_suspicion_level=det.ai_suspicion_level,
+                internship_mode=det.internship_mode,
+                has_login_sheet=det.has_login_sheet,
+                has_appraisal_form=det.has_appraisal_form,
+                form_stamp_detected=det.form_stamp_detected,
+                form_signature_detected=det.form_signature_detected,
+                has_completion_certificate=det.has_completion_certificate,
+                camera_exif_photo_count=det.camera_exif_photo_count,
+                site_specificity_score=det.site_specificity_score,
+                logbook_contradiction=bool(safeguard_caps.get("logbook_contradiction_found")),
+            )
 
             # Enrich/verify non-PII details using AI reading while protecting locally extracted student PII
             for k, v in llm_res.student_details.items():
@@ -233,6 +257,7 @@ async def process_single_report(
         "justifications_json": json.dumps(justifications),
         "safeguard_caps_json": json.dumps(safeguard_caps),
         "examiner_checklist_json": json.dumps(examiner_checklist),
+        "viva_questions_json": json.dumps(viva_questions),
         "ai_content_assessment": ai_assess,
         "overall_remarks": remarks,
         "provider_used": provider_used,

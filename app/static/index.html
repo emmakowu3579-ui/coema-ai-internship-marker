@@ -515,6 +515,30 @@
         <!-- BMED Hard Safeguard Ceilings Alert (shown only when triggered) -->
         <div id="safeguardBanner" class="hidden glass-card rounded-2xl p-4 border-rose-300/80 bg-rose-50/85 space-y-1.5"></div>
 
+        <!-- 3-Tier Authenticity Verdict & Provenance Card -->
+        <div id="authenticityCard" class="hidden glass-card rounded-2xl p-4 sm:p-5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-muted">Placement &amp; Authorship Verdict</span>
+            <span id="authenticityBadge" class="px-2.5 py-1 rounded-full text-xs font-bold">Authentic</span>
+          </div>
+          <p id="authenticityRationale" class="text-xs text-slate-700 leading-relaxed"></p>
+          <div id="provenanceChips" class="flex flex-wrap gap-1.5 pt-0.5"></div>
+        </div>
+
+        <!-- 60-Second Micro-Viva Spot-Check Card (3 Site-Specific Oral Questions) -->
+        <div id="vivaCard" class="hidden glass-card rounded-2xl p-4 sm:p-5 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <button type="button" onclick="toggleVivaQuestions()" class="flex items-center gap-2 text-left">
+              <span class="text-xs font-bold uppercase tracking-wider text-indigo-700">60-Second Micro-Viva Questions</span>
+              <span id="vivaToggleHint" class="text-[11px] font-medium text-muted">(Show)</span>
+            </button>
+            <button type="button" onclick="copyVivaQuestions()" class="px-2.5 py-1 rounded-lg glass-inset hover:bg-white/90 text-[11px] font-semibold text-ink transition">
+              Copy
+            </button>
+          </div>
+          <ol id="vivaList" class="hidden space-y-2 list-decimal list-inside text-xs text-slate-800 leading-relaxed"></ol>
+        </div>
+
         <!-- Examiner's 5-Point Rapid Audit Checklist (BMED Table 14) -->
         <div id="checklistCard" class="hidden glass-card rounded-2xl p-4 sm:p-5 space-y-2.5">
           <span class="text-xs font-bold uppercase tracking-wider text-tealbrand-700 block">Examiner’s 5-Point Rapid Audit</span>
@@ -875,9 +899,12 @@
               : `<span class="px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800">Pre-screened</span>`;
 
         const isAiFlagged = Boolean(det.ai_generated_flagged || (r.safeguard_caps && r.safeguard_caps.ai_generated_document));
-        const aiBadge = isAiFlagged
-          ? `<span class="ml-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">AI-Gen</span>`
-          : '';
+        const verdict = det.authenticity_verdict || (isAiFlagged ? 'Suspected AI Fabrication — Needs Viva' : 'Authentic');
+        const aiBadge = verdict.startsWith('Suspected')
+          ? `<span class="ml-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200" title="${escapeHtml(verdict)}">Needs Viva</span>`
+          : verdict.startsWith('Real Placement')
+            ? `<span class="ml-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200" title="${escapeHtml(verdict)}">AI-Assisted</span>`
+            : '';
         const idxLabel = displayIndexLabel(r);
         const refMeta = (r.reference_number && r.reference_number !== 'Unknown') ? `Ref ${r.reference_number} • ` : '';
         const hostLabel = (r.company_name && r.company_name !== 'Unknown') ? r.company_name : (mode === 'online_course' ? 'Online Course' : '—');
@@ -1084,6 +1111,50 @@
         sgEl.classList.add('hidden');
       }
 
+      // Render 3-Tier Placement & Authorship Verdict + Provenance Chips
+      const authCard = document.getElementById('authenticityCard');
+      const authVerdict = det.authenticity_verdict || (isAiFlagged ? 'Suspected AI Fabrication — Needs Viva' : 'Authentic');
+      const authBadge = document.getElementById('authenticityBadge');
+      authCard.classList.remove('hidden');
+      authBadge.textContent = authVerdict;
+      if (authVerdict.startsWith('Suspected')) {
+        authBadge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200';
+      } else if (authVerdict.startsWith('Real Placement')) {
+        authBadge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200';
+      } else {
+        authBadge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-tealbrand-50 text-tealbrand-700 border border-tealbrand-600/20';
+      }
+      document.getElementById('authenticityRationale').textContent =
+        det.authenticity_rationale || 'Evaluated using document forensics, form verification, and site-specificity signals.';
+      const provChips = [];
+      if (typeof det.site_specificity_score === 'number') {
+        provChips.push(`<span class="px-2 py-0.5 rounded-lg text-[11px] bg-white/80 border border-line text-ink">Site Specificity: <b>${det.site_specificity_score}/10</b></span>`);
+      }
+      if (det.camera_exif_photo_count > 0) {
+        provChips.push(`<span class="px-2 py-0.5 rounded-lg text-[11px] bg-tealbrand-50/90 border border-tealbrand-600/20 text-tealbrand-800">Camera EXIF Photos: <b>${det.camera_exif_photo_count}</b></span>`);
+      }
+      if (det.docx_edit_minutes !== null && det.docx_edit_minutes !== undefined) {
+        const fastEdit = det.docx_edit_minutes <= 10 && (det.word_count || 0) >= 1200;
+        const cls = fastEdit ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-white/80 border-line text-ink';
+        provChips.push(`<span class="px-2 py-0.5 rounded-lg text-[11px] border ${cls}">DOCX Edit Time: <b>${det.docx_edit_minutes} min</b>${det.docx_revision_count ? ` (rev ${det.docx_revision_count})` : ''}</span>`);
+      }
+      document.getElementById('provenanceChips').innerHTML = provChips.join('');
+
+      // Render 60-Second Micro-Viva Spot-Check Card (auto-open when AI-Assisted or Needs Viva)
+      const vivaQs = Array.isArray(r.viva_questions) ? r.viva_questions : [];
+      const vivaCard = document.getElementById('vivaCard');
+      const vivaList = document.getElementById('vivaList');
+      const vivaHint = document.getElementById('vivaToggleHint');
+      if (vivaQs.length) {
+        vivaCard.classList.remove('hidden');
+        vivaList.innerHTML = vivaQs.map(q => `<li class="bg-white/70 rounded-xl px-3 py-2 border border-indigo-100">${escapeHtml(q)}</li>`).join('');
+        const autoExpand = !authVerdict.startsWith('Authentic');
+        vivaList.classList.toggle('hidden', !autoExpand);
+        vivaHint.textContent = autoExpand ? '(Hide)' : '(Show 3 questions)';
+      } else {
+        vivaCard.classList.add('hidden');
+      }
+
       // Render Examiner's 5-Point Rapid Audit Checklist
       const chk = r.examiner_checklist || {};
       const chkCard = document.getElementById('checklistCard');
@@ -1114,8 +1185,12 @@
       const plagMatches = (r.plagiarism && r.plagiarism.matches) || [];
       let flagsHtml = '';
       if (plagMatches.length) {
+        const peerLabelFor = (m) => {
+          const found = allReports.find(x => x.id === m.report_id);
+          return found ? displayIndexLabel(found) : `Report #${m.report_id || ''}`;
+        };
         flagsHtml += `<div class="px-3.5 py-2 rounded-xl bg-rose-50/90 border border-rose-200 text-rose-800 text-xs">
-          <b>Similar reports:</b> ${plagMatches.map(m => `${escapeHtml(m.filename)} (${m.similarity_pct}%)`).join(', ')}
+          <b>Similar reports:</b> ${plagMatches.map(m => `${escapeHtml(peerLabelFor(m))} (${m.similarity_pct}%)`).join(', ')}
         </div>`;
       }
       if (flags.length) {
@@ -1503,6 +1578,25 @@
 
     function toggleStudentEdit() {
       document.getElementById('studentEditBox').classList.toggle('hidden');
+    }
+
+    function toggleVivaQuestions() {
+      const list = document.getElementById('vivaList');
+      const hint = document.getElementById('vivaToggleHint');
+      const nowHidden = list.classList.toggle('hidden');
+      hint.textContent = nowHidden ? '(Show 3 questions)' : '(Hide)';
+    }
+
+    async function copyVivaQuestions() {
+      const qs = (currentReport && Array.isArray(currentReport.viva_questions)) ? currentReport.viva_questions : [];
+      if (!qs.length) return;
+      const text = `60-Second Micro-Viva (${displayIndexLabel(currentReport)}):\n` + qs.map((q, i) => `${i + 1}. ${q}`).join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('Micro-Viva questions copied ✓');
+      } catch {
+        showToast('Could not copy to clipboard.');
+      }
     }
 
     async function saveReview() {
