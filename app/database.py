@@ -360,6 +360,27 @@ def get_dashboard_stats() -> dict[str, Any]:
     avg_savings = round((1.0 - (comp_tok / raw_tok)) * 100.0, 1) if raw_tok > 0 else 0.0
     avg_score = round(sum(r["total_score"] for r in reports) / total, 1) if total > 0 else 0.0
 
+    # Highest & lowest graded reports for calibration/moderation review (blind: Index Number, no student name)
+    scored_reports = [
+        r for r in reports if r["status"] in ("graded", "deterministic_only") or r["reviewed"] or r["total_score"] > 0
+    ]
+
+    def _extreme_summary(rep: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": rep["id"],
+            "index_number": rep["index_number"],
+            "reference_number": rep["reference_number"],
+            "total_score": rep["total_score"],
+            "internship_mode": rep["internship_mode"],
+            "reviewed": rep["reviewed"],
+            "company_name": rep["company_name"],
+            "page_count": rep["page_count"],
+            "status": rep["status"],
+        }
+
+    highest_report = _extreme_summary(max(scored_reports, key=lambda r: (r["total_score"], r["id"]))) if scored_reports else None
+    lowest_report = _extreme_summary(min(scored_reports, key=lambda r: (r["total_score"], -r["id"]))) if scored_reports else None
+
     return {
         "total_reports": total,
         "graded_ai": graded,
@@ -372,6 +393,8 @@ def get_dashboard_stats() -> dict[str, Any]:
         "total_llm_tokens_used": actual_llm_tok,
         "avg_token_savings_pct": avg_savings,
         "avg_total_score": avg_score,
+        "highest_report": highest_report,
+        "lowest_report": lowest_report,
     }
 
 

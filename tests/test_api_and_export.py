@@ -85,14 +85,36 @@ def test_full_api_lifecycle_reader_track_clear_and_excel(isolated_env: Path) -> 
         assert mode_res.status_code == 200
         assert mode_res.json()["internship_mode"] == "online_course"
 
+        # 3b. Upload a second lower-scored report and verify /api/stats blind highest/lowest extremes
+        low_pdf = make_good_bmed_pdf(isolated_env / "lower_student.pdf")
+        with open(low_pdf, "rb") as f:
+            up2 = client.post("/api/upload-single?use_ai=false", files={"file": ("7200001_low.pdf", f, "application/pdf")})
+        assert up2.status_code == 200
+        rid2 = up2.json()["id"]
+        client.post(
+            f"/api/reports/{rid2}/review",
+            json={"manual_scores": {"content_activities": 5.0}, "index_number": "7200001", "reviewed": False},
+        )
+        stats_res = client.get("/api/stats")
+        assert stats_res.status_code == 200
+        st = stats_res.json()
+        assert st["highest_report"]["id"] == rid
+        assert st["highest_report"]["index_number"] == "7284512"
+        assert "student_name" not in st["highest_report"]
+        assert st["lowest_report"]["id"] == rid2
+        assert st["lowest_report"]["index_number"] == "7200001"
+        assert "student_name" not in st["lowest_report"]
+        assert st["highest_report"]["total_score"] > st["lowest_report"]["total_score"]
+
         # 4. Excel (.xlsx) & CSV marksheet export
         xlsx_res = client.get("/api/export/excel")
         assert xlsx_res.status_code == 200
         wb = openpyxl.load_workbook(io.BytesIO(xlsx_res.content))
         assert wb.sheetnames == ["KNUST COEMA Marksheet", "Summary & Statistics"]
         ws = wb["KNUST COEMA Marksheet"]
-        assert ws.max_row == 2
-        assert "ONLINE COURSE" in str(ws.cell(row=2, column=20).value)
+        assert ws.max_row == 3
+        col20_vals = [str(ws.cell(row=r, column=20).value) for r in range(2, ws.max_row + 1)]
+        assert any("ONLINE COURSE" in v for v in col20_vals)
 
         csv_res = client.get("/api/export/csv")
         assert csv_res.status_code == 200 and "7284512" in csv_res.text

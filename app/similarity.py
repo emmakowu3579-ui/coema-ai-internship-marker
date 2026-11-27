@@ -266,6 +266,7 @@ def analyze_report_similarities(
                 "color_border": src["color_border"],
                 "color_rgb": src["color_rgb"],
                 "matched_student_name": src["student_name"],
+                "matched_index_number": src["index_number"],
                 "matched_filename": src["filename"],
                 "coverage_pct": m["coverage_pct"],
             }

@@ -276,6 +276,47 @@
         </div>
       </section>
 
+      <!-- Moderation Extremes Spotlight (Highest & Lowest Grades for Calibration Review — Blind by Index No.) -->
+      <section id="extremesSection" class="hidden grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div id="highestReviewCard" class="glass-card rounded-2xl px-5 py-4 border-l-4 border-tealbrand-600 flex items-center justify-between gap-4 hover:bg-white/75 transition cursor-pointer">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-tealbrand-50 text-tealbrand-700 border border-tealbrand-600/20">Highest Grade • Calibration</span>
+              <span id="highestReviewedBadge" class="hidden text-[11px] font-semibold text-tealbrand-700">✓ Reviewed</span>
+            </div>
+            <div class="flex items-baseline gap-2.5 mt-1.5 flex-wrap">
+              <span id="highestIndexLabel" class="font-mono font-bold text-lg text-ink">—</span>
+              <span id="highestScoreLabel" class="font-display font-bold text-xl text-tealbrand-700 tabular">0.0%</span>
+              <span id="highestGradePill" class="px-2 py-0.5 rounded-md text-xs font-bold bg-tealbrand-50 text-tealbrand-700">A</span>
+            </div>
+            <p id="highestSubLabel" class="text-xs text-muted truncate mt-0.5">—</p>
+          </div>
+          <button id="highestReviewBtn" type="button"
+            class="px-3.5 py-2 rounded-xl bg-tealbrand-600 hover:bg-tealbrand-700 text-white text-xs font-semibold shrink-0 transition shadow-sm">
+            Review →
+          </button>
+        </div>
+
+        <div id="lowestReviewCard" class="glass-card rounded-2xl px-5 py-4 border-l-4 border-rose-500 flex items-center justify-between gap-4 hover:bg-white/75 transition cursor-pointer">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-rose-50 text-rose-700 border border-rose-200">Lowest Grade • Calibration</span>
+              <span id="lowestReviewedBadge" class="hidden text-[11px] font-semibold text-tealbrand-700">✓ Reviewed</span>
+            </div>
+            <div class="flex items-baseline gap-2.5 mt-1.5 flex-wrap">
+              <span id="lowestIndexLabel" class="font-mono font-bold text-lg text-ink">—</span>
+              <span id="lowestScoreLabel" class="font-display font-bold text-xl text-rose-700 tabular">0.0%</span>
+              <span id="lowestGradePill" class="px-2 py-0.5 rounded-md text-xs font-bold bg-rose-50 text-rose-700">F</span>
+            </div>
+            <p id="lowestSubLabel" class="text-xs text-muted truncate mt-0.5">—</p>
+          </div>
+          <button id="lowestReviewBtn" type="button"
+            class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0 transition shadow-sm">
+            Review →
+          </button>
+        </div>
+      </section>
+
       <!-- Clean Glass Reports List -->
       <section class="glass-pane rounded-3xl overflow-hidden">
         <div class="px-6 py-4 border-b border-white/70 flex flex-wrap items-center justify-between gap-3">
@@ -287,7 +328,7 @@
             <button onclick="setFilter('ai_gen')" id="flt-ai_gen" class="filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-muted hover:bg-white/60">AI-Generated</button>
           </div>
           <div class="flex items-center gap-2 w-full sm:w-auto">
-            <input id="searchInput" oninput="renderTable()" type="text" placeholder="Search name, index no., file..."
+            <input id="searchInput" oninput="renderTable()" type="text" placeholder="Search index no., ref no., host..."
               class="flex-1 sm:w-64 px-4 py-2 text-sm rounded-xl glass-inset focus:bg-white/90 focus:outline-none focus:ring-2 focus:ring-tealbrand-600/30 transition" />
             <button onclick="openClearAllModal()" title="Clear all marked reports at once"
               class="px-3.5 py-2 rounded-xl border border-rose-200/90 bg-rose-50/75 hover:bg-rose-100/90 text-rose-700 text-xs font-semibold transition shrink-0">
@@ -300,8 +341,8 @@
           <table class="w-full text-left border-collapse">
             <thead class="text-xs font-semibold text-muted border-b border-white/70 bg-white/35">
               <tr>
-                <th class="py-3.5 px-6">Student &amp; Document</th>
-                <th class="py-3.5 px-3">Index No.</th>
+                <th class="py-3.5 px-6">Index No. (Blind)</th>
+                <th class="py-3.5 px-3">Host / Programme</th>
                 <th class="py-3.5 px-3">Mark &amp; Grade</th>
                 <th class="py-3.5 px-3">Attachments</th>
                 <th class="py-3.5 px-3">Similarity</th>
@@ -332,7 +373,7 @@
         </button>
         <div class="h-5 w-px bg-slate-300/60"></div>
         <div class="min-w-0">
-          <h2 id="studioTitle" class="font-display text-base font-semibold text-ink truncate">Student Name</h2>
+          <h2 id="studioTitle" class="font-display text-base font-semibold text-ink truncate font-mono">Index No.</h2>
           <p id="studioSub" class="text-xs text-muted truncate">filename.pdf</p>
         </div>
       </div>
@@ -684,6 +725,7 @@
       document.getElementById('statAvgScore').textContent = `${stats.avg_total_score}%`;
       document.getElementById('statMissingAtt').textContent = stats.missing_attachments;
       document.getElementById('statPlag').textContent = stats.plagiarism_alerts;
+      renderExtremes(stats);
 
       const badgesEl = document.getElementById('providerBadges');
       const provs = stats.configured_providers || [];
@@ -741,6 +783,48 @@
       }
     }
 
+    function displayIndexLabel(r) {
+      if (!r) return 'Unknown';
+      const idx = (r.index_number || '').trim();
+      if (idx && idx.toLowerCase() !== 'unknown') return `Index ${idx}`;
+      const ref = (r.reference_number || '').trim();
+      if (ref && ref.toLowerCase() !== 'unknown') return `Ref ${ref}`;
+      return `Report #${r.id || ''}`;
+    }
+
+    function renderExtremes(stats) {
+      const sec = document.getElementById('extremesSection');
+      const hi = stats.highest_report;
+      const lo = stats.lowest_report;
+      if (!sec || !hi || !lo) {
+        if (sec) sec.classList.add('hidden');
+        return;
+      }
+      sec.classList.remove('hidden');
+
+      const hiLg = letterGrade(hi.total_score);
+      document.getElementById('highestIndexLabel').textContent = displayIndexLabel(hi);
+      document.getElementById('highestScoreLabel').textContent = `${Number(hi.total_score).toFixed(1)}%`;
+      const hiPill = document.getElementById('highestGradePill');
+      hiPill.textContent = hiLg.g;
+      hiPill.className = `px-2 py-0.5 rounded-md text-xs font-bold ${hiLg.cls}`;
+      const hiHost = (hi.company_name && hi.company_name !== 'Unknown') ? hi.company_name : (hi.internship_mode === 'online_course' ? 'Online Course' : 'Host Facility');
+      document.getElementById('highestSubLabel').textContent = `${hiHost} • ${hi.page_count}p`;
+      document.getElementById('highestReviewedBadge').classList.toggle('hidden', !hi.reviewed);
+      document.getElementById('highestReviewCard').onclick = () => openStudio(hi.id);
+
+      const loLg = letterGrade(lo.total_score);
+      document.getElementById('lowestIndexLabel').textContent = displayIndexLabel(lo);
+      document.getElementById('lowestScoreLabel').textContent = `${Number(lo.total_score).toFixed(1)}%`;
+      const loPill = document.getElementById('lowestGradePill');
+      loPill.textContent = loLg.g;
+      loPill.className = `px-2 py-0.5 rounded-md text-xs font-bold ${loLg.cls}`;
+      const loHost = (lo.company_name && lo.company_name !== 'Unknown') ? lo.company_name : (lo.internship_mode === 'online_course' ? 'Online Course' : 'Host Facility');
+      document.getElementById('lowestSubLabel').textContent = `${loHost} • ${lo.page_count}p`;
+      document.getElementById('lowestReviewedBadge').classList.toggle('hidden', !lo.reviewed);
+      document.getElementById('lowestReviewCard').onclick = () => openStudio(lo.id);
+    }
+
     function renderTable() {
       const q = (document.getElementById('searchInput').value || '').toLowerCase();
       filteredReports = allReports.filter(r => {
@@ -752,7 +836,7 @@
           if (!isAi) return false;
         }
         if (q) {
-          const hay = `${r.student_name} ${r.index_number} ${r.programme} ${r.company_name} ${r.filename}`.toLowerCase();
+          const hay = `${r.index_number} ${r.reference_number || ''} ${r.programme} ${r.company_name} ${r.internship_mode || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -794,14 +878,21 @@
         const aiBadge = isAiFlagged
           ? `<span class="ml-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">AI-Gen</span>`
           : '';
+        const idxLabel = displayIndexLabel(r);
+        const refMeta = (r.reference_number && r.reference_number !== 'Unknown') ? `Ref ${r.reference_number} • ` : '';
+        const hostLabel = (r.company_name && r.company_name !== 'Unknown') ? r.company_name : (mode === 'online_course' ? 'Online Course' : '—');
+        const progLabel = (r.programme && r.programme !== 'Unknown') ? r.programme : '';
 
         return `
           <tr class="hover:bg-white/55 transition cursor-pointer group" onclick="openStudio(${r.id})">
             <td class="py-4 px-6">
-              <div class="font-semibold text-ink text-sm flex items-center flex-wrap">${escapeHtml(r.student_name)}${aiBadge}</div>
-              <div class="text-xs text-muted truncate max-w-[280px] mt-0.5">${escapeHtml(r.filename)} • ${r.page_count}p</div>
+              <div class="font-mono font-bold text-ink text-sm flex items-center flex-wrap">${escapeHtml(idxLabel)}${aiBadge}</div>
+              <div class="text-xs text-muted mt-0.5">${escapeHtml(refMeta)}${r.page_count}p • ${(r.file_type || 'pdf').toUpperCase()}</div>
             </td>
-            <td class="py-4 px-3 font-mono text-sm text-muted">${escapeHtml(r.index_number)}</td>
+            <td class="py-4 px-3 max-w-[230px]">
+              <div class="text-sm text-ink font-medium truncate">${escapeHtml(hostLabel)}</div>
+              ${progLabel ? `<div class="text-xs text-muted truncate mt-0.5">${escapeHtml(progLabel)}</div>` : ''}
+            </td>
             <td class="py-4 px-3">
               <div class="flex items-center gap-2">
                 <span class="font-display font-bold text-base text-ink tabular">${r.total_score.toFixed(1)}%</span>
@@ -907,8 +998,10 @@
       currentReport = await res.json();
       const r = currentReport;
 
-      document.getElementById('studioTitle').textContent = `${r.student_name} (${r.index_number})`;
-      document.getElementById('studioSub').textContent = `${r.filename} • ${r.page_count}p • ${r.provider_used || '0-token'} (${r.llm_total_tokens} tok, ${r.token_savings_pct}% saved)`;
+      const refSuffix = (r.reference_number && r.reference_number !== 'Unknown') ? ` • Ref ${r.reference_number}` : '';
+      const hostInfo = (r.company_name && r.company_name !== 'Unknown') ? `${r.company_name} • ` : '';
+      document.getElementById('studioTitle').textContent = `${displayIndexLabel(r)}${refSuffix}`;
+      document.getElementById('studioSub').textContent = `${hostInfo}${r.page_count}p • ${r.provider_used || '0-token'} (${r.llm_total_tokens} tok, ${r.token_savings_pct}% saved)`;
 
       const idx = filteredReports.findIndex(x => x.id === r.id);
       document.getElementById('studioCounter').textContent = idx >= 0 ? `${idx + 1} / ${filteredReports.length}` : '1 / 1';
@@ -1133,7 +1226,8 @@
         const escPhrase = escapeHtml(phrase).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
         try {
           const re = new RegExp(`(${escPhrase})`, 'i');
-          const tip = escapeHtml(`Source [${m.source_num}]: ${m.matched_student_name} (${m.matched_filename})`);
+          const peerLbl = (m.matched_index_number && m.matched_index_number !== 'Unknown') ? `Index ${m.matched_index_number}` : `Source #${m.source_num}`;
+          const tip = escapeHtml(`Source [${m.source_num}]: ${peerLbl}`);
           html = html.replace(
             re,
             `<mark title="${tip}" style="background:${m.color_bg}; border-bottom:2px solid ${m.color_border}; border-radius:4px; padding:1px 3px; color:#18181B;"><sup style="background:${m.color_hex}; color:#fff; font-size:10px; font-weight:700; padding:0 4px; border-radius:4px; margin-right:3px;">${m.source_num}</sup>$1</mark>`
@@ -1233,7 +1327,7 @@
         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border"
               style="background:${s.color_bg}; border-color:${s.color_border}; color:#18181B;">
           <span class="px-1.5 py-0.2 rounded text-[10px] font-bold text-white" style="background:${s.color_hex};">${s.source_num}</span>
-          <span>${escapeHtml(s.student_name)}</span>
+          <span class="font-mono">${escapeHtml((s.index_number && s.index_number !== 'Unknown') ? 'Index ' + s.index_number : 'Report #' + s.report_id)}</span>
           <span class="opacity-70">(${s.match_count} match${s.match_count > 1 ? 'es' : ''}, ${s.similarity_pct}%)</span>
         </span>
       `).join('');
