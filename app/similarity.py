@@ -13,7 +13,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from app.extractor import ExtractedDocument, extract_document
+import fitz
+
+from app.extractor import ExtractedDocument, PageData, extract_document
 
 # Distinct, aesthetic Turnitin-style highlight colors (hex + normalized RGB for PyMuPDF)
 SOURCE_PALETTE: list[dict[str, Any]] = [
@@ -162,8 +164,21 @@ def analyze_report_similarities(
         _SIM_CACHE[cache_key] = empty
         return empty
 
-    if target_doc is None:
-        target_doc = extract_document(target_report["file_path"], run_ocr=False)
+    if target_doc is not None:
+        pages_to_scan = target_doc.pages
+    else:
+        tpath = Path(str(target_report["file_path"]))
+        if tpath.suffix.lower() == ".pdf" and tpath.exists():
+            pdf = fitz.open(str(tpath))
+            try:
+                pages_to_scan = [
+                    PageData(page_number=idx, text=(pg.get_text("text") or "").strip())
+                    for idx, pg in enumerate(pdf, start=1)
+                ]
+            finally:
+                pdf.close()
+        else:
+            pages_to_scan = extract_document(tpath, run_ocr=False).pages
 
     shingle_index, peer_meta = _extract_peer_shingle_index(peers, k=shingle_size)
 
@@ -173,7 +188,7 @@ def analyze_report_similarities(
     peer_word_hits: dict[int, int] = defaultdict(int)
     peer_passage_hits: dict[int, int] = defaultdict(int)
 
-    for page in target_doc.pages:
+    for page in pages_to_scan:
         if page.is_scanned:
             continue  # Skip scanned logbook/appraisal form pages
         segments = _split_candidate_segments(page.text)

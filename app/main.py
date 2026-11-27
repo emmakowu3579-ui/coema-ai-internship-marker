@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import threading
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +45,25 @@ batch_state: dict[str, Any] = {
     "errors": [],
 }
 _batch_lock = asyncio.Lock()
+
+# Thread-safe bounded LRU caches for instant PDF page rendering & Clean Text tab
+_CACHE_LOCK = threading.Lock()
+_PAGE_PNG_CACHE: OrderedDict[tuple[int, str, int, int, bool], bytes] = OrderedDict()
+_TEXT_CONTENT_CACHE: OrderedDict[tuple[int, str], dict[str, Any]] = OrderedDict()
+_MAX_PNG_CACHE = 120
+_MAX_TEXT_CACHE = 32
+
+
+def _clear_render_caches(report_id: int | None = None) -> None:
+    with _CACHE_LOCK:
+        if report_id is None:
+            _PAGE_PNG_CACHE.clear()
+            _TEXT_CONTENT_CACHE.clear()
+        else:
+            for k in [k for k in _PAGE_PNG_CACHE if k[0] == report_id]:
+                _PAGE_PNG_CACHE.pop(k, None)
+            for k in [k for k in _TEXT_CONTENT_CACHE if k[0] == report_id]:
+                _TEXT_CONTENT_CACHE.pop(k, None)
 
 
 @app.on_event("startup")
@@ -372,7 +393,7 @@ def _draw_similarity_highlights(page: fitz.Page, matches: list[dict[str, Any]]) 
 
 
 @app.get("/api/reports/{report_id}/similarity-details")
-async def get_report_similarity_details(report_id: int) -> dict[str, Any]:
+def get_report_similarity_details(report_id: int) -> dict[str, Any]:
     """Return Turnitin-style matched passages & color-coded peer sources for a report (0 AI tokens)."""
     rep = db.get_report_by_id(report_id)
     if not rep:
@@ -385,19 +406,32 @@ async def get_report_similarity_details(report_id: int) -> dict[str, Any]:
 
 
 @app.get("/api/reports/{report_id}/page/{page_num}.png")
-async def get_report_page_image(
+def get_report_page_image(
     report_id: int,
     page_num: int,
-    dpi: int = Query(default=145, ge=72, le=220),
+    dpi: int = Query(default=125, ge=72, le=220),
     highlight: bool = Query(default=False),
 ) -> Response:
-    """Render an exact visual page of a PDF report as PNG, optionally with Turnitin-style similarity highlights."""
+    """Render an exact visual page of a PDF report as PNG (threadpool + LRU cached for instant display)."""
     rep = db.get_report_by_id(report_id)
     if not rep:
         raise HTTPException(status_code=404, detail="Report not found")
     path = Path(rep["file_path"])
     if not path.exists() or path.suffix.lower() != ".pdf":
         raise HTTPException(status_code=404, detail="PDF file not available for visual page rendering")
+
+    file_hash = str(rep.get("file_hash") or "")
+    cache_key = (report_id, file_hash, page_num, dpi, highlight)
+    if not highlight:
+        with _CACHE_LOCK:
+            cached = _PAGE_PNG_CACHE.get(cache_key)
+            if cached is not None:
+                _PAGE_PNG_CACHE.move_to_end(cache_key)
+                return Response(
+                    content=cached,
+                    media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=3600"},
+                )
 
     page_matches: list[dict[str, Any]] = []
     if highlight:
@@ -416,7 +450,14 @@ async def get_report_page_image(
     finally:
         doc.close()
 
-    cache_hdr = "no-store" if highlight else "public, max-age=3600"
+    if not highlight:
+        with _CACHE_LOCK:
+            _PAGE_PNG_CACHE[cache_key] = img_bytes
+            _PAGE_PNG_CACHE.move_to_end(cache_key)
+            while len(_PAGE_PNG_CACHE) > _MAX_PNG_CACHE:
+                _PAGE_PNG_CACHE.popitem(last=False)
+
+    cache_hdr = "no-store" if highlight else "private, max-age=3600"
     return Response(
         content=img_bytes,
         media_type="image/png",
@@ -425,30 +466,70 @@ async def get_report_page_image(
 
 
 @app.get("/api/reports/{report_id}/content")
-async def get_report_content(report_id: int) -> dict[str, Any]:
-    """Return clean readable pages/text of the report (great for DOCX and quick text reading)."""
+def get_report_content(report_id: int) -> dict[str, Any]:
+    """Return clean readable pages/text of the report (fast text-only PDF read + LRU cache)."""
     rep = db.get_report_by_id(report_id)
     if not rep:
         raise HTTPException(status_code=404, detail="Report not found")
     path = Path(rep["file_path"])
     if not path.exists():
         raise HTTPException(status_code=404, detail="Original report file not found on disk")
-    doc = extract_document(path, run_ocr=False)
-    return {
-        "id": rep["id"],
-        "filename": doc.filename,
-        "file_type": doc.file_type,
-        "page_count": doc.page_count,
-        "pages": [
-            {
-                "page_number": p.page_number,
-                "text": p.text,
-                "ocr_text": p.ocr_text,
-                "is_scanned": p.is_scanned,
-            }
-            for p in doc.pages
-        ],
-    }
+
+    file_hash = str(rep.get("file_hash") or "")
+    cache_key = (report_id, file_hash)
+    with _CACHE_LOCK:
+        cached = _TEXT_CONTENT_CACHE.get(cache_key)
+        if cached is not None:
+            _TEXT_CONTENT_CACHE.move_to_end(cache_key)
+            return cached
+
+    if path.suffix.lower() == ".pdf":
+        pdf = fitz.open(str(path))
+        try:
+            pages_out = []
+            for idx, pg in enumerate(pdf, start=1):
+                txt = (pg.get_text("text") or "").strip()
+                pages_out.append(
+                    {
+                        "page_number": idx,
+                        "text": txt,
+                        "ocr_text": "",
+                        "is_scanned": len(txt) < 120 and len(pg.get_images()) > 0,
+                    }
+                )
+        finally:
+            pdf.close()
+        result: dict[str, Any] = {
+            "id": rep["id"],
+            "filename": path.name,
+            "file_type": "pdf",
+            "page_count": len(pages_out),
+            "pages": pages_out,
+        }
+    else:
+        doc = extract_document(path, run_ocr=False)
+        result = {
+            "id": rep["id"],
+            "filename": doc.filename,
+            "file_type": doc.file_type,
+            "page_count": doc.page_count,
+            "pages": [
+                {
+                    "page_number": p.page_number,
+                    "text": p.text,
+                    "ocr_text": p.ocr_text,
+                    "is_scanned": p.is_scanned,
+                }
+                for p in doc.pages
+            ],
+        }
+
+    with _CACHE_LOCK:
+        _TEXT_CONTENT_CACHE[cache_key] = result
+        _TEXT_CONTENT_CACHE.move_to_end(cache_key)
+        while len(_TEXT_CONTENT_CACHE) > _MAX_TEXT_CACHE:
+            _TEXT_CONTENT_CACHE.popitem(last=False)
+    return result
 
 
 @app.post("/api/upload-single")
@@ -515,6 +596,7 @@ async def clear_all_reports_endpoint(delete_files: bool = Query(default=False)) 
     if batch_state["running"]:
         raise HTTPException(status_code=409, detail="Cannot clear while a batch grading job is running.")
     cleared_count = db.clear_all_reports()
+    _clear_render_caches()
     deleted_files = 0
     if delete_files:
         for p in settings.reports_path.rglob("*"):

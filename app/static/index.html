@@ -118,9 +118,37 @@
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.32); border-radius: 999px; }
     ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.5); }
+
+    /* Global animated top progress bar & shimmer page skeletons */
+    @keyframes coemaSlideBar {
+      0% { transform: translateX(-100%); width: 40%; }
+      50% { transform: translateX(65%); width: 55%; }
+      100% { transform: translateX(250%); width: 40%; }
+    }
+    .coema-load-runner {
+      animation: coemaSlideBar 1.25s ease-in-out infinite;
+    }
+    @keyframes coemaShimmer {
+      0% { background-position: -400px 0; }
+      100% { background-position: 400px 0; }
+    }
+    .page-skeleton {
+      background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+      background-size: 800px 100%;
+      animation: coemaShimmer 1.3s infinite linear;
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col text-[14.5px]">
+
+  <!-- Global Top Loading Bar + Compact Processing Pill -->
+  <div id="globalLoadBar" class="hidden fixed top-0 left-0 right-0 h-[3px] z-[100] bg-tealbrand-600/15 overflow-hidden pointer-events-none">
+    <div class="coema-load-runner h-full bg-gradient-to-r from-tealbrand-600 via-sky-500 to-tealbrand-600 rounded-full"></div>
+  </div>
+  <div id="globalLoadPill" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-[95] px-4 py-2 rounded-2xl bg-ink/90 backdrop-blur-md text-white text-xs font-medium shadow-xl border border-white/15 flex items-center gap-2.5 pointer-events-none">
+    <span class="w-3.5 h-3.5 rounded-full border-2 border-tealbrand-500 border-t-transparent animate-spin shrink-0"></span>
+    <span id="globalLoadText">Loading...</span>
+  </div>
 
   <!-- Toast Notification -->
   <div id="toast" class="fixed bottom-6 right-6 z-[70] hidden px-5 py-3 rounded-2xl bg-ink/90 backdrop-blur-md text-white text-sm font-medium shadow-xl border border-white/15 transition-all"></div>
@@ -800,6 +828,38 @@
     let currentUser = null;
     let authMode = 'login';
     let appBootstrapped = false;
+    let textReaderLoadedForId = null;
+    let activeLoads = 0;
+    let loadPillTimer = null;
+
+    function startLoading(message = 'Processing...') {
+      activeLoads++;
+      document.getElementById('globalLoadBar').classList.remove('hidden');
+      document.getElementById('globalLoadText').textContent = message;
+      clearTimeout(loadPillTimer);
+      // Show floating status pill if request takes >140ms (avoids flicker on instant cached clicks)
+      loadPillTimer = setTimeout(() => {
+        if (activeLoads > 0) document.getElementById('globalLoadPill').classList.remove('hidden');
+      }, 140);
+    }
+
+    function stopLoading() {
+      activeLoads = Math.max(0, activeLoads - 1);
+      if (activeLoads === 0) {
+        clearTimeout(loadPillTimer);
+        document.getElementById('globalLoadBar').classList.add('hidden');
+        document.getElementById('globalLoadPill').classList.add('hidden');
+      }
+    }
+
+    async function withLoading(message, fn) {
+      startLoading(message);
+      try {
+        return await fn();
+      } finally {
+        stopLoading();
+      }
+    }
 
     function aiScaleMeta(pct) {
       const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
@@ -880,6 +940,7 @@
       }
 
       btn.disabled = true;
+      startLoading(authMode === 'signup' ? 'Creating account...' : 'Signing in...');
       try {
         const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login';
         const body = authMode === 'signup'
@@ -904,6 +965,7 @@
         errBox.textContent = 'Network error contacting local server.';
         errBox.classList.remove('hidden');
       } finally {
+        stopLoading();
         btn.disabled = false;
       }
     }
@@ -1226,30 +1288,44 @@
     }
 
     async function retryFailedReports() {
-      const res = await fetch('/api/retry-failed', { method: 'POST' });
-      const data = await res.json();
-      if (!data.started && data.message) showToast(data.message);
-      else showToast(`Retrying ${data.count} failed report(s)...`);
-      await refreshAll();
+      await withLoading('Retrying failed reports...', async () => {
+        const res = await fetch('/api/retry-failed', { method: 'POST' });
+        const data = await res.json();
+        if (!data.started && data.message) showToast(data.message);
+        else showToast(`Retrying ${data.count} failed report(s)...`);
+        await refreshAll();
+      });
     }
 
     async function scanFolder(forceRegrade) {
-      const useAi = document.getElementById('useAiToggle').checked;
-      const res = await fetch('/api/scan-folder', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ use_ai: useAi, force_regrade: forceRegrade }),
+      await withLoading('Scanning ./reports folder...', async () => {
+        const useAi = document.getElementById('useAiToggle').checked;
+        const res = await fetch('/api/scan-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ use_ai: useAi, force_regrade: forceRegrade }),
+        });
+        const data = await res.json();
+        if (!data.started && data.message) showToast(data.message);
+        else showToast(`Batch started for ${data.count} report(s).`);
+        await refreshAll();
       });
-      const data = await res.json();
-      if (!data.started && data.message) showToast(data.message);
-      else showToast(`Batch started for ${data.count} report(s).`);
-      await refreshAll();
     }
 
     /* ==================== STUDIO (SIDE-BY-SIDE READER + INTUITION MARKER) ==================== */
-    async function openStudio(reportId) {
-      const res = await fetch(`/api/reports/${reportId}`);
-      currentReport = await res.json();
+    async function openStudio(reportId, forceFresh = false) {
+      // Open instantly from local memory cache (0ms!) and only hit network if missing or explicitly refreshed
+      const cached = !forceFresh ? allReports.find(x => x.id === reportId) : null;
+      if (cached) {
+        currentReport = cached;
+      } else {
+        await withLoading('Loading report...', async () => {
+          const res = await fetch(`/api/reports/${reportId}`);
+          if (res.status === 401) { showAuthScreen(false); return; }
+          currentReport = await res.json();
+        });
+        if (!currentReport) return;
+      }
       const r = currentReport;
 
       const refSuffix = (r.reference_number && r.reference_number !== 'Unknown') ? ` • Ref ${r.reference_number}` : '';
@@ -1278,13 +1354,15 @@
       highlightSimEnabled = false;
       currentSimDetails = null;
       currentTextPages = [];
+      textReaderLoadedForId = null;
       updateSimToggleUI();
       document.getElementById('simOverviewBar').classList.add('hidden');
       setReaderMode(isPdf ? 'pdf' : 'text');
       if (isPdf) {
         renderPdfPages(r.id, r.page_count || 1);
+      } else {
+        loadTextReader(r.id);
       }
-      loadTextReader(r.id);
 
       const det = r.deterministic || {};
       const mode = r.internship_mode || det.internship_mode || (det.is_online_course ? 'online_course' : 'in_person');
@@ -1474,7 +1552,17 @@
         zoomCtrl.classList.add('hidden');
         tabText.className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-white text-ink shadow-sm';
         tabPdf.className = 'px-3 py-1 rounded-lg text-xs font-medium text-muted hover:text-ink';
+        // Lazy-load Clean Text only when user switches to Clean Text tab
+        if (currentReport && textReaderLoadedForId !== currentReport.id) {
+          loadTextReader(currentReport.id);
+        }
       }
+    }
+
+    function onPdfPageLoaded(img) {
+      img.classList.remove('opacity-0');
+      const sk = img.previousElementSibling;
+      if (sk && sk.classList.contains('page-skeleton')) sk.remove();
     }
 
     function renderPdfPages(reportId, pageCount, preserveScroll = false) {
@@ -1496,10 +1584,17 @@
               <span>Page ${p} of ${pageCount}</span>
               ${matchBadge}
             </div>
-            <img src="/api/reports/${reportId}/page/${p}.png?dpi=145${hlParam}"
-                 alt="Page ${p}"
-                 loading="${p <= 2 ? 'eager' : 'lazy'}"
-                 class="w-full h-auto block select-none" />
+            <div class="relative min-h-[420px] bg-slate-50">
+              <div class="page-skeleton absolute inset-0 flex items-center justify-center text-xs text-muted font-medium">
+                Rendering page ${p}...
+              </div>
+              <img src="/api/reports/${reportId}/page/${p}.png?dpi=125${hlParam}"
+                   alt="Page ${p}"
+                   loading="${p <= 2 ? 'eager' : 'lazy'}"
+                   onload="onPdfPageLoaded(this)"
+                   onerror="onPdfPageLoaded(this)"
+                   class="w-full h-auto block select-none opacity-0 transition-opacity duration-200" />
+            </div>
           </div>
         `;
       }
@@ -1515,15 +1610,18 @@
 
     async function loadTextReader(reportId) {
       const container = document.getElementById('textReaderPages');
-      container.innerHTML = `<p class="text-sm text-muted text-center py-8">Loading readable text...</p>`;
-      try {
-        const res = await fetch(`/api/reports/${reportId}/content`);
-        const data = await res.json();
-        currentTextPages = data.pages || [];
-        renderTextReaderPages();
-      } catch {
-        container.innerHTML = `<p class="text-sm text-rose-600 text-center py-8">Could not load document preview.</p>`;
-      }
+      container.innerHTML = `<div class="space-y-3 py-6"><div class="h-4 w-1/3 rounded page-skeleton mx-auto"></div><div class="h-24 rounded-2xl page-skeleton"></div><div class="h-24 rounded-2xl page-skeleton"></div></div>`;
+      await withLoading('Loading clean text...', async () => {
+        try {
+          const res = await fetch(`/api/reports/${reportId}/content`);
+          const data = await res.json();
+          currentTextPages = data.pages || [];
+          textReaderLoadedForId = reportId;
+          renderTextReaderPages();
+        } catch {
+          container.innerHTML = `<p class="text-sm text-rose-600 text-center py-8">Could not load document preview.</p>`;
+        }
+      });
     }
 
     function applyInlineHighlights(rawText, pageMatches) {
@@ -1610,19 +1708,23 @@
       bar.classList.remove('hidden');
       bar.innerHTML = `<div class="text-xs text-muted">Scanning report passages against all uploaded reports...</div>`;
 
-      try {
-        if (!currentSimDetails || currentSimDetails.report_id !== currentReport.id) {
-          const res = await fetch(`/api/reports/${currentReport.id}/similarity-details`);
-          currentSimDetails = await res.json();
+      await withLoading('Scanning cross-report similarities...', async () => {
+        try {
+          if (!currentSimDetails || currentSimDetails.report_id !== currentReport.id) {
+            const res = await fetch(`/api/reports/${currentReport.id}/similarity-details`);
+            currentSimDetails = await res.json();
+          }
+          renderSimOverviewBar(currentSimDetails);
+          if (currentReport.file_type === 'pdf') {
+            renderPdfPages(currentReport.id, currentReport.page_count || 1, true);
+          }
+          if (textReaderLoadedForId === currentReport.id) {
+            renderTextReaderPages();
+          }
+        } catch (err) {
+          bar.innerHTML = `<div class="text-xs text-rose-600">Could not load similarity highlights.</div>`;
         }
-        renderSimOverviewBar(currentSimDetails);
-        if (currentReport.file_type === 'pdf') {
-          renderPdfPages(currentReport.id, currentReport.page_count || 1, true);
-        }
-        renderTextReaderPages();
-      } catch (err) {
-        bar.innerHTML = `<div class="text-xs text-rose-600">Could not load similarity highlights.</div>`;
-      }
+      });
     }
 
     function renderSimOverviewBar(sim) {
@@ -1803,16 +1905,18 @@
 
     async function setTrackMode(mode) {
       if (!currentReport) return;
-      const res = await fetch(`/api/reports/${currentReport.id}/mode`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ internship_mode: mode }),
+      await withLoading('Updating placement track...', async () => {
+        const res = await fetch(`/api/reports/${currentReport.id}/mode`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ internship_mode: mode }),
+        });
+        if (!res.ok) { showToast('Could not update placement track.'); return; }
+        await refreshAll();
+        await openStudio(currentReport.id, true);
+        const label = mode === 'online_course' ? 'Online Course (Log/Appraisal Exempt)' : mode === 'hybrid' ? 'Hybrid' : 'In-Person';
+        showToast(`Track set to ${label}`);
       });
-      if (!res.ok) { showToast('Could not update placement track.'); return; }
-      await refreshAll();
-      await openStudio(currentReport.id);
-      const label = mode === 'online_course' ? 'Online Course (Log/Appraisal Exempt)' : mode === 'hybrid' ? 'Hybrid' : 'In-Person';
-      showToast(`Track set to ${label}`);
     }
 
     function toggleStudentEdit() {
@@ -1840,27 +1944,29 @@
 
     async function saveReview() {
       if (!currentReport) return;
-      const manual_scores = {};
-      document.querySelectorAll('.score-input').forEach(inp => {
-        manual_scores[inp.dataset.rubricKey] = parseFloat(inp.value) || 0;
+      await withLoading('Saving review & marks...', async () => {
+        const manual_scores = {};
+        document.querySelectorAll('.score-input').forEach(inp => {
+          manual_scores[inp.dataset.rubricKey] = parseFloat(inp.value) || 0;
+        });
+        await fetch(`/api/reports/${currentReport.id}/review`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            manual_scores,
+            lecturer_notes: document.getElementById('editLecturerNotes').value,
+            reviewed: true,
+            student_name: document.getElementById('editName').value,
+            index_number: document.getElementById('editIndex').value,
+            reference_number: document.getElementById('editRef').value,
+            programme: document.getElementById('editProg').value,
+            company_name: document.getElementById('editComp').value,
+            training_period: document.getElementById('editPeriod').value,
+          }),
+        });
+        showToast('Marks saved & report approved ✓');
+        await refreshAll();
       });
-      await fetch(`/api/reports/${currentReport.id}/review`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          manual_scores,
-          lecturer_notes: document.getElementById('editLecturerNotes').value,
-          reviewed: true,
-          student_name: document.getElementById('editName').value,
-          index_number: document.getElementById('editIndex').value,
-          reference_number: document.getElementById('editRef').value,
-          programme: document.getElementById('editProg').value,
-          company_name: document.getElementById('editComp').value,
-          training_period: document.getElementById('editPeriod').value,
-        }),
-      });
-      showToast('Marks saved & report approved ✓');
-      await refreshAll();
     }
 
     async function navigateStudio(step) {
@@ -1873,24 +1979,27 @@
 
     async function regradeCurrent() {
       if (!currentReport) return;
-      const useAi = document.getElementById('useAiToggle').checked;
-      showToast('Re-grading report with latest analyzer...');
-      const res = await fetch(`/api/reports/${currentReport.id}/regrade?use_ai=${useAi}`, { method: 'POST' });
-      if (res.ok) {
-        await refreshAll();
-        await openStudio(currentReport.id);
-        showToast('Re-graded successfully ✓');
-      } else {
-        showToast('Re-grade failed.');
-      }
+      await withLoading('Re-grading report with AI...', async () => {
+        const useAi = document.getElementById('useAiToggle').checked;
+        const res = await fetch(`/api/reports/${currentReport.id}/regrade?use_ai=${useAi}`, { method: 'POST' });
+        if (res.ok) {
+          await refreshAll();
+          await openStudio(currentReport.id, true);
+          showToast('Re-graded successfully ✓');
+        } else {
+          showToast('Re-grade failed.');
+        }
+      });
     }
 
     async function deleteCurrent() {
       if (!currentReport || !confirm('Remove this report from the workspace?')) return;
-      await fetch(`/api/reports/${currentReport.id}`, { method: 'DELETE' });
-      closeStudio();
-      await refreshAll();
-      showToast('Report removed.');
+      await withLoading('Removing report...', async () => {
+        await fetch(`/api/reports/${currentReport.id}`, { method: 'DELETE' });
+        closeStudio();
+        await refreshAll();
+        showToast('Report removed.');
+      });
     }
 
     function closeStudio() {
@@ -1914,6 +2023,7 @@
       const btn = document.getElementById('confirmClearAllBtn');
       btn.disabled = true;
       btn.textContent = 'Clearing...';
+      startLoading('Clearing marked reports...');
       try {
         const res = await fetch(`/api/reports?delete_files=${delFiles}`, { method: 'DELETE' });
         const data = await res.json();
@@ -1928,6 +2038,7 @@
       } catch {
         showToast('Failed to clear reports.');
       } finally {
+        stopLoading();
         btn.disabled = false;
         btn.textContent = 'Clear All Marks';
       }
@@ -1966,6 +2077,7 @@
       const btn = document.getElementById('gdriveSubmitBtn');
       btn.disabled = true;
       btn.textContent = isSingle ? 'Downloading & marking...' : 'Downloading...';
+      startLoading(isSingle ? 'Downloading & grading report...' : 'Importing from Google Drive...');
       try {
         const useAi = document.getElementById('useAiToggle').checked;
         const endpoint = isSingle ? '/api/import-gdrive-single' : '/api/import-gdrive';
@@ -1994,6 +2106,7 @@
       } catch (err) {
         showToast('Could not connect to Google Drive.');
       } finally {
+        stopLoading();
         btn.disabled = false;
         btn.textContent = isSingle ? 'Import, Grade & Read' : 'Import & Grade';
       }
@@ -2001,76 +2114,82 @@
 
     /* ==================== SETTINGS ==================== */
     async function openSettings() {
-      const res = await fetch('/api/settings');
-      const s = await res.json();
-      document.getElementById('setGemStatus').innerHTML = s.gemini_configured ? '<span class="text-tealbrand-600 font-semibold">✓ Saved</span>' : '<span class="text-muted">Not set</span>';
-      document.getElementById('setGroqStatus').innerHTML = s.groq_configured ? '<span class="text-tealbrand-600 font-semibold">✓ Saved</span>' : '<span class="text-muted">Not set</span>';
-      document.getElementById('setOrStatus').innerHTML = s.openrouter_configured ? '<span class="text-tealbrand-600 font-semibold">✓ Saved</span>' : '<span class="text-muted">Not set</span>';
-      document.getElementById('setGemKey').value = '';
-      document.getElementById('setGroqKey').value = '';
-      document.getElementById('setOrKey').value = '';
-      document.getElementById('setGemModel').value = s.gemini_model;
-      document.getElementById('setGroqModel').value = s.groq_model;
-      document.getElementById('setOrModel').value = s.openrouter_model;
-      document.getElementById('settingsModal').classList.remove('hidden');
+      await withLoading('Loading settings...', async () => {
+        const res = await fetch('/api/settings');
+        const s = await res.json();
+        document.getElementById('setGemStatus').innerHTML = s.gemini_configured ? '<span class="text-tealbrand-600 font-semibold">✓ Saved</span>' : '<span class="text-muted">Not set</span>';
+        document.getElementById('setGroqStatus').innerHTML = s.groq_configured ? '<span class="text-tealbrand-600 font-semibold">✓ Saved</span>' : '<span class="text-muted">Not set</span>';
+        document.getElementById('setOrStatus').innerHTML = s.openrouter_configured ? '<span class="text-tealbrand-600 font-semibold">✓ Saved</span>' : '<span class="text-muted">Not set</span>';
+        document.getElementById('setGemKey').value = '';
+        document.getElementById('setGroqKey').value = '';
+        document.getElementById('setOrKey').value = '';
+        document.getElementById('setGemModel').value = s.gemini_model;
+        document.getElementById('setGroqModel').value = s.groq_model;
+        document.getElementById('setOrModel').value = s.openrouter_model;
+        document.getElementById('settingsModal').classList.remove('hidden');
+      });
     }
 
     function closeSettings() { document.getElementById('settingsModal').classList.add('hidden'); }
 
     async function runAiTest(inModal) {
-      const box = document.getElementById('aiTestResultBox');
-      const hdrBtn = document.getElementById('testAiHeaderBtn');
-      if (hdrBtn) { hdrBtn.disabled = true; hdrBtn.textContent = 'Testing...'; }
-      if (inModal && box) {
-        box.className = 'p-3.5 rounded-2xl border border-line bg-white/70 text-xs text-muted';
-        box.textContent = 'Pinging configured free-tier AI provider(s)...';
-        box.classList.remove('hidden');
-      }
-      try {
-        const res = await fetch('/api/test-ai', { method: 'POST' });
-        const data = await res.json();
-        const lines = (data.results || []).map(r =>
-          r.ok
-            ? `<div class="text-tealbrand-700 font-semibold">✓ ${r.provider.toUpperCase()} (${escapeHtml(r.model)}): Connected (${r.latency_ms}ms)</div>`
-            : `<div class="text-rose-700 font-semibold">✕ ${r.provider.toUpperCase()} (${escapeHtml(r.model)}): ${escapeHtml(r.detail)}</div>`
-        );
-        if (!lines.length) lines.push(`<div class="text-amber-800">${escapeHtml(data.message || 'No AI keys configured.')}</div>`);
-
+      await withLoading('Testing AI provider connection...', async () => {
+        const box = document.getElementById('aiTestResultBox');
+        const hdrBtn = document.getElementById('testAiHeaderBtn');
+        if (hdrBtn) { hdrBtn.disabled = true; hdrBtn.textContent = 'Testing...'; }
         if (inModal && box) {
-          box.className = data.ok
-            ? 'p-3.5 rounded-2xl border border-tealbrand-600/30 bg-tealbrand-50/90 text-xs space-y-1'
-            : 'p-3.5 rounded-2xl border border-rose-200 bg-rose-50/90 text-xs space-y-1';
-          box.innerHTML = lines.join('');
-        } else {
-          const summary = (data.results || []).map(r =>
-            r.ok ? `✓ ${r.provider.toUpperCase()} ready (${r.latency_ms}ms)` : `✕ ${r.provider.toUpperCase()} failed`
-          ).join(' | ') || data.message || 'No AI keys configured';
-          showToast(summary);
-          if (!data.ok) openSettings();
+          box.className = 'p-3.5 rounded-2xl border border-line bg-white/70 text-xs text-muted';
+          box.textContent = 'Pinging configured free-tier AI provider(s)...';
+          box.classList.remove('hidden');
         }
-      } catch (e) {
-        showToast('AI connection test failed.');
-      } finally {
-        if (hdrBtn) { hdrBtn.disabled = false; hdrBtn.textContent = 'Test AI'; }
-      }
+        try {
+          const res = await fetch('/api/test-ai', { method: 'POST' });
+          const data = await res.json();
+          const lines = (data.results || []).map(r =>
+            r.ok
+              ? `<div class="text-tealbrand-700 font-semibold">✓ ${r.provider.toUpperCase()} (${escapeHtml(r.model)}): Connected (${r.latency_ms}ms)</div>`
+              : `<div class="text-rose-700 font-semibold">✕ ${r.provider.toUpperCase()} (${escapeHtml(r.model)}): ${escapeHtml(r.detail)}</div>`
+          );
+          if (!lines.length) lines.push(`<div class="text-amber-800">${escapeHtml(data.message || 'No AI keys configured.')}</div>`);
+
+          if (inModal && box) {
+            box.className = data.ok
+              ? 'p-3.5 rounded-2xl border border-tealbrand-600/30 bg-tealbrand-50/90 text-xs space-y-1'
+              : 'p-3.5 rounded-2xl border border-rose-200 bg-rose-50/90 text-xs space-y-1';
+            box.innerHTML = lines.join('');
+          } else {
+            const summary = (data.results || []).map(r =>
+              r.ok ? `✓ ${r.provider.toUpperCase()} ready (${r.latency_ms}ms)` : `✕ ${r.provider.toUpperCase()} failed`
+            ).join(' | ') || data.message || 'No AI keys configured';
+            showToast(summary);
+            if (!data.ok) openSettings();
+          }
+        } catch (e) {
+          showToast('AI connection test failed.');
+        } finally {
+          if (hdrBtn) { hdrBtn.disabled = false; hdrBtn.textContent = 'Test AI'; }
+        }
+      });
     }
 
     async function saveSettings() {
-      await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          gemini_api_key: document.getElementById('setGemKey').value,
-          gemini_model: document.getElementById('setGemModel').value,
-          groq_api_key: document.getElementById('setGroqKey').value,
-          groq_model: document.getElementById('setGroqModel').value,
-          openrouter_api_key: document.getElementById('setOrKey').value,
-          openrouter_model: document.getElementById('setOrModel').value,
-        }),
+      await withLoading('Saving API keys...', async () => {
+        await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            gemini_api_key: document.getElementById('setGemKey').value,
+            gemini_model: document.getElementById('setGemModel').value,
+            groq_api_key: document.getElementById('setGroqKey').value,
+            groq_model: document.getElementById('setGroqModel').value,
+            openrouter_api_key: document.getElementById('setOrKey').value,
+            openrouter_model: document.getElementById('setOrModel').value,
+          }),
+        });
+        closeSettings();
+        await refreshAll();
+        showToast('AI provider keys updated.');
       });
-      closeSettings();
-      await refreshAll();
-      showToast('AI provider keys updated.');
     }
 
     function escapeHtml(str) {

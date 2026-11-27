@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -82,14 +83,10 @@ async def process_single_report(
             logger.info("Cache hit for %s (0 tokens spent)", file_path.name)
             return existing
 
-    # Step 1: Extract PDF/DOCX (+ OCR on scanned log/appraisal pages)
-    doc = extract_document(file_path)
-
-    # Step 2: Zero-token deterministic rubric audit
-    det = analyze_deterministic(doc)
-
-    # Step 3: Token-saving compression
-    comp = compress_report(doc)
+    # Step 1-3: Offload CPU-heavy extraction, OCR, forensics & compression off the async event loop
+    doc = await asyncio.to_thread(extract_document, file_path)
+    det = await asyncio.to_thread(analyze_deterministic, doc)
+    comp = await asyncio.to_thread(compress_report, doc)
 
     # Save/update preliminary record so we get a report_id for plagiarism comparison
     prelim_payload = {
@@ -117,9 +114,9 @@ async def process_single_report(
     }
     report_id = db.upsert_report_record(prelim_payload)
 
-    # Step 4: Batch cross-report plagiarism check (0 tokens!)
+    # Step 4: Batch cross-report plagiarism check (0 tokens, offloaded off event loop)
     corpus = db.get_plagiarism_corpus()
-    plagiarism = compute_batch_plagiarism(report_id, comp.clean_body_for_plagiarism, corpus)
+    plagiarism = await asyncio.to_thread(compute_batch_plagiarism, report_id, comp.clean_body_for_plagiarism, corpus)
     if plagiarism["max_similarity"] >= 35.0:
         top = plagiarism["matches"][0]
         det.flags.append(
