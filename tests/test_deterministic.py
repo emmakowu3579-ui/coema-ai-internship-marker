@@ -180,3 +180,53 @@ def test_in_person_passing_mention_of_certified_engineer_no_false_cert(isolated_
     det = analyze_deterministic(extract_document(pdf_path, run_ocr=False))
     assert det.internship_mode == "in_person"
     assert det.has_completion_certificate is False
+
+
+def test_student_reference_number_never_captures_word_fragment(isolated_env: Path) -> None:
+    """'STUDENT REFERENCE NUMBER: 20980587' must extract '20980587', never 'ERENCE'."""
+    pdf_path = isolated_env / "ref_num_cover.pdf"
+    doc = fitz.open()
+    doc.new_page().insert_text(
+        (72, 72),
+        "A REPORT ON VACATION INDUSTRIAL TRAINING\n"
+        "by\n"
+        "JANE SAMPLE DOE - 7291323\n"
+        "STUDENT REFERENCE NUMBER: 20980587\n"
+        "NOVEMBER, 2026.\n",
+    )
+    doc.save(str(pdf_path))
+    doc.close()
+
+    det = analyze_deterministic(extract_document(pdf_path, run_ocr=False))
+    assert det.reference_number == "20980587"
+    assert det.index_number == "7291323"
+
+
+def test_ai_generated_forensics_flags_repeating_footer_with_student_name(isolated_env: Path) -> None:
+    """Repeating AI-template student-name footers (bottom of page) must be flagged just like headers."""
+    pdf_path = isolated_env / "ai_footer.pdf"
+    doc = fitz.open()
+    p1 = doc.new_page()
+    p1.insert_text(
+        (72, 72),
+        "VACATION INDUSTRIAL TRAINING REPORT\n"
+        "Student Name: Jane Sample Doe\n"
+        "Index Number: 7299888\n"
+        "Academic Year: 2025/2026\n",
+    )
+    for page_idx in range(2, 6):
+        pg = doc.new_page()
+        pg.insert_text((72, 140), f"Section {page_idx}.0 Technical work performed during week {page_idx}.\n")
+        # Place repeating student-name template ONLY in the bottom footer (y ~ 765pt on 792pt page) with variable page num
+        pg.insert_text(
+            (72, pg.rect.height - 35),
+            f"Vacation Industrial Training Report – Jane Sample Doe   Page {page_idx} of 5",
+            fontsize=9,
+        )
+    doc.save(str(pdf_path))
+    doc.close()
+
+    det = analyze_deterministic(extract_document(pdf_path, run_ocr=False))
+    assert det.ai_generated_flagged is True
+    assert det.ai_likelihood_pct >= 65
+    assert any("header/footer" in ev.lower() for ev in det.ai_forensic_evidence)

@@ -3,7 +3,7 @@
 [![CI — Lint, Security, Pytest & Docker](https://github.com/emmakowu3579-ui/coema-ai-internship-marker/actions/workflows/ci.yml/badge.svg)](https://github.com/emmakowu3579-ui/coema-ai-internship-marker/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A production-ready, containerized, human-in-the-loop AI marking platform built for the **KNUST College of Engineering — Department of Computer and Biomedical Engineering (BMED) Calibrated C.O.E.MA Marking Scheme** (`100%`).
+A production-ready, containerized, human-in-the-loop AI marking platform built for **University Internship & Industrial Training Reports** using the **Calibrated C.O.E.MA Marking Scheme** (`100%`).
 
 Designed to run reliably on **free-tier AI quotas** by combining **zero-token local document forensics, OCR, and Turnitin-style similarity highlighting** with **section-aware compression** and a **resilient multi-provider AI router**.
 
@@ -146,7 +146,7 @@ Open **http://localhost:8000** in your browser.
 
 ## Data Privacy & Security Best Practices
 
-Student internship reports contain personally identifiable information (student IDs, signatures, supervisor appraisals) and—in Biomedical Engineering—must be handled with strict confidentiality under institutional policies and **Ghana's Data Protection Act, 2012 (Act 843)**:
+Student internship reports contain personally identifiable information (student IDs, signatures, supervisor appraisals) and—for healthcare/clinical placements—may risk exposing clinical data. Handle all submissions with strict confidentiality under institutional policies and **Ghana's Data Protection Act, 2012 (Act 843)**:
 
 1. **Keep Student Google Drive Folders Private:**  
    **Never** set a Google Drive folder containing student internship reports to *"Anyone with the link can view"* just to import by URL. Instead, keep the folder **private**, download the folder as a `.zip` while signed into your institutional Google account, and upload the `.zip` locally via **Upload Reports**.
@@ -193,7 +193,7 @@ pytest --cov=app --cov-report=term-missing
 ## Project Structure
 ```text
 ├── app/
-│   ├── config.py           # Settings & BMED C.O.E.MA rubric bands
+│   ├── config.py           # Settings & C.O.E.MA rubric bands
 │   ├── database.py         # SQLite cache, settings, migrations & overrides
 │   ├── extractor.py        # PDF/DOCX extraction, embedded-photo OCR & forensics
 │   ├── deterministic.py    # Zero-token rubric audit, 3-mode Track & AI forensics

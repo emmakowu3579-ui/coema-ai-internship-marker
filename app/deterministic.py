@@ -274,17 +274,17 @@ def _check_sequential(items: list[tuple[int, str]], kind: str) -> tuple[bool, li
 
 def _extract_cover_info(cover_text: str, filename: str) -> dict[str, Any]:
     """Extract student details and check Content A (Title page) criteria."""
-    # Reference number (KNUST often has 8-digit Reference Number starting with 20...)
+    # Reference number (e.g. "STUDENT REFERENCE NUMBER: 20980587", "Ref. No.: 20945120") — must contain >= 5 digits
     ref_match = re.search(
-        r"(?:ref(?:erence)?\.?\s*(?:no\.?|number)|student\s*ref\.?)\s*[:\-]?\s*\n?\s*([A-Z0-9/\-]{6,15})",
+        r"(?:(?:student\s+)?ref(?:erence)?\.?\s*(?:no\.?|number)|student\s+ref\.?\b)\s*[:\-]?\s*\n?\s*((?=[A-Z0-9/\-]*\d{5})[A-Z0-9/\-]{6,15})",
         cover_text,
         re.IGNORECASE,
     )
     reference_number = ref_match.group(1).strip() if ref_match else "Unknown"
 
-    # Index number: KNUST index numbers are typically 7 digits (e.g. 8541220, 2045678) or labeled
+    # Index number: typically 7 digits (e.g. 8541220, 7291323) — must contain >= 5 digits
     idx_match = re.search(
-        r"(?:index\s*(?:no\.?|number)|student\s*id|id\s*no\.?)\s*[:\-]?\s*\n?\s*([A-Z0-9/\-]{5,15})",
+        r"(?:index\s*(?:no\.?|number)|student\s*id|id\s*no\.?)\s*[:\-]?\s*\n?\s*((?=[A-Z0-9/\-]*\d{5})[A-Z0-9/\-]{5,15})",
         cover_text,
         re.IGNORECASE,
     )
@@ -753,9 +753,10 @@ def _detect_ai_document_forensics(
 
     if doc.running_headers:
         counts = Counter(doc.running_headers)
-        top_hdr, top_cnt = counts.most_common(1)[0]
         min_repeats = 1 if doc.file_type == "docx" else 3
-        if top_cnt >= min_repeats:
+        for top_hdr, top_cnt in counts.most_common(6):
+            if top_cnt < min_repeats:
+                continue
             hdr_low = top_hdr.lower()
             has_report_word = any(w in hdr_low for w in ("report", "training", "internship", "attachment"))
             matched_name_toks = [t for t in unique_name_tokens if re.search(rf"\b{re.escape(t)}\b", hdr_low)]
@@ -769,8 +770,9 @@ def _detect_ai_document_forensics(
                 has_student_name_header = True
                 score += 4
                 evidence.append(
-                    f"AI-template running header with student name repeated across pages: \"{top_hdr}\""
+                    f"AI-template running header/footer with student name repeated across pages: \"{top_hdr}\""
                 )
+                break
 
     # 2. Check programmatic / scripted PDF/DOCX producer metadata
     meta_str = f"{doc.pdf_creator} {doc.pdf_producer}".lower()
@@ -1401,7 +1403,7 @@ def analyze_deterministic(doc: ExtractedDocument) -> DeterministicReport:
     if not report.has_references_section:
         flags.append("References section not found.")
     elif report.reference_count > 0 and report.ieee_compliant_count == 0:
-        flags.append("References do not follow IEEE [#] style (BMED Section I requires strict IEEE).")
+        flags.append("References do not follow IEEE [#] style (Section I requires strict IEEE).")
     elif report.uncited_ref_nums or report.missing_ref_nums:
         parts = []
         if report.uncited_ref_nums:

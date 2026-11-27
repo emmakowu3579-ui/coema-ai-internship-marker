@@ -1,4 +1,4 @@
-"""Application configuration and KNUST BMED High-Rigor C.O.E.MA marking rubric definitions."""
+"""Application configuration and Calibrated C.O.E.MA Internship Report marking rubric definitions."""
 
 from pathlib import Path
 
@@ -63,8 +63,7 @@ class Settings(BaseSettings):
         return [p.strip().lower() for p in self.provider_order.split(",") if p.strip()]
 
 
-# Updated KNUST Final-Year Biomedical Engineering (BMED) Marking Scheme (Total = 100%)
-# Source: BMED_Internship_Marking_Scheme.docx
+# Calibrated C.O.E.MA Internship Report Marking Scheme (Total = 100%)
 RUBRIC = {
     "content_title": {
         "label": "A. Title Page & Metadata Integrity",
@@ -73,7 +72,7 @@ RUBRIC = {
         "bands": {"high": [4.0, 5.0], "partial": [2.0, 3.5], "low": [0.0, 1.5]},
         "description": (
             "Exact, descriptive title identifying host facility & training context; complete, error-free "
-            "student name, index number, BSc. Biomedical Engineering programme, department/college, "
+            "student name, index number, degree programme, department/college, "
             "academic year, and training dates; clean layout."
         ),
     },
@@ -83,8 +82,8 @@ RUBRIC = {
         "category": "CONTENT",
         "bands": {"high": [8.0, 10.0], "partial": [4.5, 7.5], "low": [0.0, 4.0]},
         "description": (
-            "States KNUST College of Engineering vacation training purpose; situates host hospital/workshop/"
-            "medtech firm/lab in real operational context; specific measurable BMED objectives aligned with body. "
+            "States vacation industrial training purpose; situates host facility/company/workshop/"
+            "hospital/lab in real operational context; specific measurable training objectives aligned with body. "
             "Penalizes generic AI platitudes."
         ),
     },

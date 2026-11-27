@@ -26,7 +26,7 @@ from app.privacy import redact_pii_for_llm
 logger = logging.getLogger(__name__)
 
 
-SYSTEM_PROMPT = """You are an expert marking assistant advising a university lecturer in the Department of Biomedical Engineering, College of Engineering, KNUST, who is grading Final-Year Biomedical Engineering Internship Reports under the UPDATED BMED High-Rigor C.O.E.MA Marking Scheme (Total = 100 marks).
+SYSTEM_PROMPT = """You are an expert marking assistant advising a university lecturer who is grading University Internship / Industrial Training Reports under the Calibrated C.O.E.MA Marking Scheme (Total = 100 marks).
 
 AUDIENCE, TONE & BALANCED GRADING CALIBRATION (CRITICAL):
 - Your reader is the LECTURER deciding what marks to award — NEVER write pointers or feedback addressed to the student (never say "You should..." or "The student should improve...").
@@ -59,13 +59,13 @@ AUDIENCE, TONE & BALANCED GRADING CALIBRATION (CRITICAL):
 3. LOGBOOK-TO-REPORT EXPANSION: Reward reports that expand upon log sheets with clear descriptions of work done, troubleshooting/workflow context, safety awareness, and practical skills gained.
 4. CONTRADICTION & AI-HALLUCINATION AUDIT: Cross-check dates, week counts, and major claims against the attached scanned log sheet OCR excerpt and flag clear contradictions for the lecturer to inspect.
 
-SECTION-BY-SECTION BMED MARKING BANDS (100 MARKS — BALANCED CALIBRATION):
+SECTION-BY-SECTION C.O.E.MA MARKING BANDS (100 MARKS — BALANCED CALIBRATION):
 A. content_title (max 5):
-   - 4.0–5.0 (High Rigor): Clear title identifying host facility/context; student name, index no., programme, college, year/dates present; clean layout.
+   - 4.0–5.0 (High Rigor): Clear title identifying host facility/context; student name, index no., programme, department/college, year/dates present; clean layout.
    - 2.5–3.5 (Partial): Core details present with minor omissions or formatting flaws.
    - 0.0–2.0 (Lazy/Flawed): Missing key identifiers (index no., programme, or year) or very sloppy cover.
 B. content_intro (max 10):
-   - 8.0–10.0 (High Rigor): States KNUST CoE training purpose; grounds host hospital/workshop/medtech firm/lab in real operational context; clear BMED objectives aligned with body.
+   - 8.0–10.0 (High Rigor): States industrial/vacation training purpose; grounds host company/facility/workshop/hospital/lab in real operational context; clear training objectives aligned with body.
    - 5.0–7.5 (Partial): Reasonable purpose and background, though objectives are somewhat general.
    - 0.0–4.5 (Lazy/Flawed): Pure generic AI boilerplate with no host context or completely disconnected objectives.
 C. content_activities (max 30) [HARD CEILING <= 13.5 ONLY IF TRULY BARE TABLE/ONE-LINE DUMP]:
@@ -108,7 +108,7 @@ REQUIRED JSON SCHEMA:
     "student_name": "<full name from title page, or Unknown>",
     "index_number": "<index number from title page, or Unknown>",
     "reference_number": "<reference number if present, or Unknown>",
-    "programme": "<degree programme e.g. BSc. Biomedical Engineering, or Unknown>",
+    "programme": "<degree programme e.g. BSc. Computer Engineering / BSc. Biomedical Engineering, or Unknown>",
     "company_name": "<host hospital/facility/company name, or Online Course platform>",
     "academic_year": "<academic year e.g. 2025/2026, or Unknown>",
     "training_period": "<training dates/period e.g. 14th Sept - 9th Oct 2026, or Unknown>"
@@ -407,7 +407,7 @@ class FreeTierAIRouter:
             if key == "expression" and safeguard_caps["ai_generated_document"]:
                 val = min(val, 4.0)
             scores[key] = round(max(0.0, min(max_m, val)), 2)
-            justifications[key] = str(raw_justs.get(key, "Evaluated under BMED marking scheme.")).strip()
+            justifications[key] = str(raw_justs.get(key, "Evaluated under C.O.E.MA marking scheme.")).strip()
 
         ai_assess = str(parsed.get("ai_content_assessment", "Low - No strong indicators.")).strip()
         remarks = str(parsed.get("overall_remarks", "")).strip()

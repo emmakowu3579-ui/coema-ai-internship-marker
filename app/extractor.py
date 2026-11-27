@@ -332,16 +332,29 @@ def _extract_pdf(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extra
         for idx, page in enumerate(doc):
             page_num = idx + 1
             text = page.get_text("text") or ""
-            # Capture top running header text (y0 < 95pt) on body pages 2..15 for AI-template detection
+            # Capture top running header (y0 < 95pt) AND bottom running footer (y1 > height - 95pt) on body pages 2..16
             if 2 <= page_num <= 16:
                 try:
                     blocks = sorted(page.get_text("blocks"), key=lambda b: b[1])
+                    page_h = float(page.rect.height)
+                    got_hdr = False
+                    got_ftr = False
                     for b in blocks:
-                        if b[6] == 0 and b[1] < 95.0:
-                            hdr_line = re.sub(r"\s+", " ", str(b[4])).strip()
-                            if len(hdr_line) >= 12:
-                                running_headers.append(hdr_line[:140])
-                                break
+                        if b[6] != 0:
+                            continue
+                        is_top = b[1] < 95.0
+                        is_bot = b[3] > (page_h - 95.0)
+                        if (is_top and not got_hdr) or (is_bot and not got_ftr):
+                            raw_hf = re.sub(r"\s+", " ", str(b[4])).strip()
+                            # Strip variable page numbers ("Page 6 of 78", "| 6", trailing digits) so repeated footers group cleanly
+                            norm_hf = re.sub(r"\bpage\s+\d+(?:\s+of\s+\d+)?\b", "", raw_hf, flags=re.IGNORECASE)
+                            norm_hf = re.sub(r"^\s*\d+\s*[|\-–—]?\s*|\s*[|\-–—]?\s*\d+\s*$", "", norm_hf).strip()
+                            if len(norm_hf) >= 12:
+                                running_headers.append(norm_hf[:140])
+                                if is_top:
+                                    got_hdr = True
+                                if is_bot:
+                                    got_ftr = True
                 except Exception:
                     pass
             images = page.get_images(full=True)
@@ -691,15 +704,18 @@ def _extract_docx(file_path: Path, file_hash: str, run_ocr: bool = True) -> Extr
     total_blocks = justified + unjustified
     alignment_score = (justified / total_blocks) if total_blocks > 0 else 0.70
 
-    # Extract DOCX running headers and author/generator metadata for AI-template detection
+    # Extract DOCX running headers AND footers plus author/generator metadata for AI-template detection
     docx_headers: list[str] = []
     for sec in doc.sections:
-        try:
-            htxt = re.sub(r"\s+", " ", " ".join(p.text.strip() for p in sec.header.paragraphs if p.text.strip())).strip()
-            if len(htxt) >= 12:
-                docx_headers.append(htxt[:140])
-        except Exception:
-            pass
+        for part in (sec.header, sec.footer):
+            try:
+                raw_hf = re.sub(r"\s+", " ", " ".join(p.text.strip() for p in part.paragraphs if p.text.strip())).strip()
+                norm_hf = re.sub(r"\bpage\s+\d+(?:\s+of\s+\d+)?\b", "", raw_hf, flags=re.IGNORECASE)
+                norm_hf = re.sub(r"^\s*\d+\s*[|\-–—]?\s*|\s*[|\-–—]?\s*\d+\s*$", "", norm_hf).strip()
+                if len(norm_hf) >= 12:
+                    docx_headers.append(norm_hf[:140])
+            except Exception:
+                pass
     docx_author = str(getattr(doc.core_properties, "author", "") or "").strip()
     docx_mod = str(getattr(doc.core_properties, "last_modified_by", "") or "").strip()
     raw_rev = getattr(doc.core_properties, "revision", None)
